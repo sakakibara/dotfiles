@@ -24,6 +24,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'naming=true; [ \"${HERDR_ENV:-}\" = 1 ] && naming=false; rex __internal session-start --agent claude --feature-session-naming=$naming 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PreToolUse": [

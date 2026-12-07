@@ -64,3 +64,6 @@ when = "brew_prefix"
 dir = "<machine.brew_prefix>/sbin"
 prepend = true
 when = "brew_prefix"
+
+[[paths]]
+dir = "$REX_BIN_DIR"
