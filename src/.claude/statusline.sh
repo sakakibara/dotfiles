@@ -22,8 +22,13 @@ epoch_fmt() {
 }
 
 meter() {
-  local out
-  out=$(printf '%s %s%%%s' "$1" "$2" "$3")
+  local out shown=$2 unit='%'
+  if [ "${4:-}" = left ]; then
+    shown=$((100 - $2))
+    [ "$shown" -ge 0 ] || shown=0
+    unit='% left'
+  fi
+  out=$(printf '%s %s%s%s' "$1" "$shown" "$unit" "$3")
   if [ "$2" -ge 80 ]; then
     printf '\033[31m%s\033[0m' "$out"
   elif [ "$2" -ge 60 ]; then
@@ -104,7 +109,7 @@ while IFS=$'\t' read -r key pct at; do
       at_txt=" @$(epoch_fmt "$at" %a)"
     fi
   fi
-  right_segs+=("$(meter "$label" "$pct" "$at_txt")")
+  right_segs+=("$(meter "$label" "$pct" "$at_txt" left)")
 done <<<"$(
   jq -r '.rate_limits // {} | to_entries[]
     | select((.value | type) == "object")
