@@ -264,6 +264,10 @@ name = "flutter"
 kind = "cask"
 
 [[packages]]
+name = "font-sarasa-gothic"
+kind = "cask"
+
+[[packages]]
 name = "ghostty"
 kind = "cask"
 
