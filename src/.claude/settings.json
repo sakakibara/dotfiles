@@ -22,6 +22,11 @@
             "type": "command",
             "command": "bash \"$HOME/.agents/hooks/herdr-agent-state.sh\" session",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.agents/hooks/agent-session-name.py\" start claude",
+            "timeout": 10
           }
         ]
       },
@@ -46,17 +51,6 @@
           {
             "type": "command",
             "command": "python3 \"$HOME/.agents/hooks/commit-style-guard.py\""
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$HOME/.agents/hooks/agent-session-name.py\" prompt claude",
-            "timeout": 10
           }
         ]
       }

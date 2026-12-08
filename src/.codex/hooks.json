@@ -26,6 +26,15 @@
             "statusMessage": "Loading Rex terminal context"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.agents/hooks/agent-session-name.py\" start codex",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [

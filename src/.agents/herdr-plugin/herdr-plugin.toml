@@ -1,0 +1,17 @@
+id = "agent-session-name"
+name = "Agent session names"
+version = "1.0.0"
+min_herdr_version = "0.9.5"
+description = "Shows the session topic of agents in agent-sandbox panes, and every topic again after herdr restores its panes"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["sh", "-c", "exec python3 \"$HOME/.agents/hooks/agent-session-name.py\" restore"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["sh", "-c", "exec python3 \"$HOME/.agents/hooks/agent-session-name.py\" sandbox"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["sh", "-c", "exec python3 \"$HOME/.agents/hooks/agent-session-name.py\" sandbox"]

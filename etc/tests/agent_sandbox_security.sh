@@ -49,6 +49,18 @@ if [[ "$1" == "run" && "${ASB_TRACK_CONTAINERS:-0}" == 1 ]]; then
     shift
   done
 fi
+if [[ "$1" == "run" && " $* " == *" -it "* ]]; then
+  for arg in "$@"; do
+    [[ "$arg" == */agent-session-name/sandbox-*:/run/agent-session-name ]] || continue
+    handoff="${arg%%:*}"
+    [[ -d "$handoff" && ! -L "$handoff" ]] || printf 'no-handoff-folder\n' >> "$ASB_TEST_LOG"
+    [[ -z "$(ls -A "$handoff" 2>/dev/null)" ]] || printf 'stale-handoff\n' >> "$ASB_TEST_LOG"
+    printf '{}\n' > "$handoff/handoff.json"
+  done
+fi
+if [[ "$1" == "run" && -n "${ASB_DOCKER_KILL:-}" ]]; then
+  kill -TERM "$PPID"
+fi
 if [[ "$1" == "run" && "${ASB_DOCKER_EXIT:-0}" != 0 ]]; then
   exit "$ASB_DOCKER_EXIT"
 fi
@@ -84,6 +96,7 @@ run_sandbox() {
   HOME="$work/home" \
   XDG_CACHE_HOME="$work/cache" \
   XDG_DATA_HOME="$work/data" \
+  XDG_STATE_HOME="$work/state" \
   XDG_CONFIG_HOME="$work/home/.config" \
   MOX_REPO="$repo" \
   PATH="$work/bin:$PATH" \
@@ -109,6 +122,21 @@ run_sandbox "$work/fixture"
 log=$(cat "$work/docker.log")
 [[ "$log" == *'<claude> <--remote-control>'*'<--permission-mode> <acceptEdits>'* ]] || { echo 'FAIL: default mode is not Claude acceptEdits' >&2; exit 1; }
 [[ "$log" == *'{HERDR_AGENT=claude} <run>'* ]] || { echo 'FAIL: docker run lacks the herdr agent hint, so a sandbox pane shows no agent identity or status' >&2; exit 1; }
+[[ "$log" == *':/run/agent-session-name>'*'<AGENT_SESSION_NAME_DIR=/run/agent-session-name>'* ]] || { echo 'FAIL: docker run lacks the hand-off folder for herdr session names' >&2; exit 1; }
+grep -q no-handoff-folder "$work/docker.log" && { echo 'FAIL: the hand-off folder did not exist when the run started' >&2; exit 1; }
+leftover=$(find "$work/state/agent-session-name" -mindepth 1 2>/dev/null || true)
+[[ -z "$leftover" ]] || { echo "FAIL: the hand-off folder outlived its run: $leftover" >&2; exit 1; }
+name=$(sed -n 's|.*<\([^<>]*\)/agent-session-name/sandbox-\([^<>:]*\):/run/agent-session-name>.*|\2|p' "$work/docker.log" | head -1)
+[[ -n "$name" ]] || { echo 'FAIL: no hand-off folder name in the docker run' >&2; exit 1; }
+mkdir -p "$work/state/agent-session-name/sandbox-$name" && printf '{}\n' > "$work/state/agent-session-name/sandbox-$name/handoff.json"
+: > "$work/docker.log"
+run_sandbox "$work/fixture"
+grep -q stale-handoff "$work/docker.log" && { echo 'FAIL: a run started with the hand-off of the run before it' >&2; exit 1; }
+rm -rf "$work/state/agent-session-name"
+killed=0; ASB_DOCKER_KILL=1 run_sandbox "$work/fixture" >/dev/null 2>&1 || killed=$?
+[[ "$killed" == 143 ]] || { echo "FAIL: a wrapper killed during its run exited $killed, not 143" >&2; exit 1; }
+leftover=$(find "$work/state/agent-session-name" -mindepth 1 2>/dev/null || true)
+[[ -z "$leftover" ]] || { echo "FAIL: a wrapper killed during its run left its hand-off folder: $leftover" >&2; exit 1; }
 for value in 'ASB_REPO_SETUP' 'SANDBOX_AGENT_HOST' 'SANDBOX_AGENT_SOCK' "$work/home:$work/home" '.codex'; do
   [[ "$log" != *"$value"* ]] || { echo "FAIL: default mode exposed optional capability $value" >&2; exit 1; }
 done

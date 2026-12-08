@@ -1155,8 +1155,20 @@ cmd_default() {
   # documented wrapper hint (honored on macOS from herdr 0.7.5): it selects
   # the agent's screen manifest and herdr tracks live state from the terminal
   # output passing through the container.
-  local rc=0
+  local rc=0 state handoff=""
+  state="${XDG_STATE_HOME:-$HOME/.local/state}/agent-session-name"
+  if mkdir -p "$state" && handoff=$(mktemp -d "$state/sandbox-$name.XXXXXX"); then
+    run_args+=( -v "$handoff":/run/agent-session-name -e AGENT_SESSION_NAME_DIR=/run/agent-session-name )
+    trap 'rm -rf "${handoff:-}" 2>/dev/null' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+  fi
   if HERDR_AGENT="$AGENT_KIND" docker run --rm -it "${run_args[@]}" "$IMAGE" "$AGENT_KIND" ${c_args[@]+"${c_args[@]}"}; then rc=0; else rc=$?; fi
+  if [[ -n "$handoff" ]]; then
+    rm -rf "$handoff" 2>/dev/null || true
+    trap - EXIT HUP INT TERM
+  fi
   return "$rc"
 }
 
