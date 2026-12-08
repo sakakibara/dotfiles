@@ -235,7 +235,8 @@ _check() {
 }
 _section() { printf '\n%s\n' "$1"; }
 # Wait, at most $3 tenths of a second (default 200), until command $1 prints $2.
-_until() { local i; for i in $(seq "${3:-200}"); do [[ "$(eval "$1" 2>/dev/null)" == "$2" ]] && return 0; sleep 0.1; done; return 1; }
+_until() { for _ in $(seq "${3:-200}"); do [[ "$(eval "$1" 2>/dev/null)" == "$2" ]] && return 0; sleep 0.1; done; return 1; }
+_count() { local f n=0; for f in "$1"/*; do [[ -e "$f" || -L "$f" ]] && [[ "${f##*/}" =~ $2 ]] && n=$((n+1)); done; echo "$n"; }
 # The same, failing the test when it never does.
 _wait() { _until "$2" "$3" "${4:-200}" || _check "$1" "$(eval "$2" 2>/dev/null)" "$3"; }
 _idle() { _wait "hooks finished" 'pgrep -f "^[^ ]*python[^ ]* $HOOK (start|stop|end|update) " >/dev/null && echo busy' ""; }
@@ -255,7 +256,7 @@ _world() {
 _herdr_set() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); exec(sys.argv[2]); json.dump(d,open(p,"w"))' "$FAKE_HERDR" "$1"; }
 _display() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["panes"][sys.argv[2]].get("display", ""))' "$FAKE_HERDR" "${1:-w1:p1}"; }
 _topic() { _display "$@" | sed 's/^[a-z]*: //'; }
-_label() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["panes"][sys.argv[2]].get("label") or "")' "$FAKE_HERDR" "${1:-w1:p1}"; }
+_label() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["panes"][sys.argv[2]].get("label") or "")' "$FAKE_HERDR" w1:p1; }
 _seen() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["panes"][sys.argv[2]]["seqs"].get("agent-session-name", ""))' "$FAKE_HERDR" "${1:-w1:p1}"; }
 _calls() { if [[ -f "$FAKE_CLAUDE_LOG" ]]; then grep -c '^-p ' "$FAKE_CLAUDE_LOG" || true; else echo 0; fi; }
 _now() { python3 -c 'import time; print(time.time_ns() // 1000)'; }
@@ -291,10 +292,10 @@ _update() {
 # A hook fired by an agent in a herdr pane: mode agent session transcript pane
 # [last reply], run under the agent processes in $CHAIN (default: the agent).
 _fire() {
-  local done fifo="$work/fifo.$5"
-  done="$(mktemp "$work/done.XXXXXX")"; rm -f "$done"
+  local flag fifo="$work/fifo.$5"
+  flag="$(mktemp "$work/done.XXXXXX")"; rm -f "$flag"
   if [[ -n "${CHAIN:-}" ]]; then
-    _input "$3" "$4" "${6:-}" | DETACH_DONE="$done" HERDR_PANE_ID="$5" bounded detach $CHAIN python3 "$HOOK" "$1" "$2"
+    _input "$3" "$4" "${6:-}" | DETACH_DONE="$flag" HERDR_PANE_ID="$5" bounded detach $CHAIN python3 "$HOOK" "$1" "$2"
   else
     if [[ "$(cat "$fifo.kind" 2>/dev/null)" != "$2" ]] || ! kill -0 "$(cat "$fifo.pid" 2>/dev/null)" 2>/dev/null; then
       [[ -f "$fifo.pid" ]] && kill -9 "$(cat "$fifo.pid")" 2>/dev/null
@@ -303,10 +304,10 @@ _fire() {
       _wait "the agent started" 'ls "$fifo.pid"' "$fifo.pid"
     fi
     HERDR_PANE_ID="$5" python3 -c 'import json, os, sys; json.dump({"argv": sys.argv[1:5], "stdin": sys.argv[5], "done": sys.argv[6], "env": dict(os.environ)}, open(sys.argv[6] + ".req", "w"))' \
-      python3 "$HOOK" "$1" "$2" "$(_input "$3" "$4" "${6:-}")" "$done"
-    echo "$done.req" > "$fifo"
+      python3 "$HOOK" "$1" "$2" "$(_input "$3" "$4" "${6:-}")" "$flag"
+    echo "$flag.req" > "$fifo"
   fi
-  _wait "the hook returned" 'ls "$done"' "$done"
+  _wait "the hook returned" 'ls "$flag"' "$flag"
 }
 _agent() { cat "$work/fifo.${1:-w1:p1}.pid"; }
 
@@ -489,7 +490,7 @@ _check "every prompt read" "$(_state sa named_at)" "2"
 _check "the first pane named" "$(_topic)" "meeting-deck"
 _check "the second pane named" "$(_topic w1:p2)" "meeting-deck"
 _check "with the newest hook for that pane" "$(_seen w1:p2),$(grep -c "pane.report_metadata w1:p2" "$FAKE_HERDR.log"),$(grep -c "^$work/second.sock pane.report_metadata w1:p2" "$FAKE_HERDR.log")" "$late,2,2"
-_check "nothing left queued" "$(ls "$STATE_DIR/sessions" | grep -c '^sa\.again$')" "0"
+_check "nothing left queued" "$(_count "$STATE_DIR/sessions" '^sa\.again$')" "0"
 _update claude sa "$t" w1:p1; _transcript "$t" 1; _update claude sa "$t" w1:p1
 _check "the session free again" "$(_calls)" "3"
 
@@ -543,7 +544,7 @@ _world; rm -f "$t"; _transcript "$t" 1; mkdir -p "$STATE_DIR/sessions"
 printf '[{"herdr":{"pane":["w1:p2"],"socket":"s","seq":5}},{"herdr":{"pane":"w1:p2","socket":"s","seq":"5"}},{"session_id":"sa"},3]' > "$STATE_DIR/sessions/sa.again"
 _update claude sa "$t" w1:p1
 _check "named" "$(_topic)" "meeting-deck"
-_check "nothing left queued" "$(ls "$STATE_DIR/sessions" | grep -c '^sa\.again$')" "0"
+_check "nothing left queued" "$(_count "$STATE_DIR/sessions" '^sa\.again$')" "0"
 
 _section "names again after the transcript shrank"
 _world; rm -f "$t"; _transcript "$t" 5; _update claude sa "$t" w1:p1
@@ -577,7 +578,7 @@ _world; rm -f "$t"; _transcript "$t" 1
 CHAIN="$A/claude $A/run.py bash $A/shell.sh $A/claude $A/run.py" _fire stop claude sa "$t" w1:p1; _idle
 CHAIN="$A/codex $A/run.py bash $A/shell.sh $A/claude $A/run.py" _fire start claude sa "$t" w1:p1; _idle
 _check "no herdr call" "$(cat "$FAKE_HERDR.log" 2>/dev/null)" ""
-_check "no state" "$(ls "$STATE_DIR/sessions" 2>/dev/null | grep -c '^sa')" "0"
+_check "no state" "$(_count "$STATE_DIR/sessions" '^sa')" "0"
 CHAIN="$A/codex $A/run.py $A/claude $A/run.py" _fire stop claude sa "$t" w1:p1; _idle
 _check "even one whose shell handed its process over" "$(cat "$FAKE_HERDR.log" 2>/dev/null)" ""
 CODEX_THREAD_ID=sx _fire stop claude sa "$t" w1:p1; _idle
@@ -604,7 +605,7 @@ HERDR_ENV='' _fire stop claude sa "$t" w1:p1
 HERDR_ENV='' _fire start claude sa "$t" w1:p1; _idle
 _check "no herdr call" "$(cat "$FAKE_HERDR.log" 2>/dev/null)" ""
 _check "no generation" "$(_calls)" "0"
-_check "no state" "$(ls "$STATE_DIR/sessions" 2>/dev/null | grep -c '^sa')" "0"
+_check "no state" "$(_count "$STATE_DIR/sessions" '^sa')" "0"
 
 _section "leaves Rex sessions to Rex, and names herdr inside Rex"
 _world; rm -f "$t"; _transcript "$t" 1
@@ -655,7 +656,7 @@ _update claude sa "$t" w1:p1
 _herdr_set 'd["panes"]["w1:p1"].update(terminal="t7", shell=1, seqs={}); d["panes"]["w1:p1"].pop("display", None)'
 bounded python3 "$HOOK" restore
 _check "nor for one whose pane's shell does not run it" "$(_display)" ""
-_check "and drops the record of the pane whose agent has exited" "$(ls "$STATE_DIR/panes" | grep -c 'w1:p2.json$')" "0"
+_check "and drops the record of the pane whose agent has exited" "$(_count "$STATE_DIR/panes" 'w1:p2.json$')" "0"
 
 _section "clears a report that reached a terminal started in the pane just before it"
 _world; rm -f "$t"; _transcript "$t" 1; touch "$FAKE_HERDR.respawn"
@@ -704,11 +705,11 @@ _section "names the session of an agent in an agent-sandbox container"
 _world; rm -f "$t"
 home="$work/home"; proj="$home/.claude/projects/-x-desk"; box="$STATE_DIR/sandbox-desk"
 rm -rf "$home"; mkdir -p "$proj"; ts="$proj/sa.jsonl"; _transcript "$ts" 1
-_box() { rm -rf "$box"; mkdir -p "$box"; HERDR_ENV= AGENT_SANDBOX=1 AGENT_SESSION_NAME_DIR="$box" _fire stop claude sa "${1:-$ts}" w1:p1; _idle; }
+_box() { rm -rf "$box"; mkdir -p "$box"; HERDR_ENV='' AGENT_SANDBOX=1 AGENT_SESSION_NAME_DIR="$box" _fire stop claude sa "${1:-$ts}" w1:p1; _idle; }
 _box
 _check "the container's hook leaves the agent and transcript in the hand-off folder" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["agent"], d["transcript"] == sys.argv[2])' "$box/handoff.json" "$ts")" "claude True"
 rm -f "$box/handoff.json"
-HERDR_ENV= AGENT_SANDBOX=1 AGENT_SESSION_NAME_DIR="$box" CHAIN="$A/claude $A/run.py $A/claude $A/run.py" _fire stop claude sb "$ts" w1:p1; _idle
+HERDR_ENV='' AGENT_SANDBOX=1 AGENT_SESSION_NAME_DIR="$box" CHAIN="$A/claude $A/run.py $A/claude $A/run.py" _fire stop claude sb "$ts" w1:p1; _idle
 _check "but not a nested agent's" "$(ls "$box")" ""
 sleep 600 & docker=$!
 _procs() {
@@ -724,7 +725,7 @@ EOF
 _sandbox() { HOME="$home" HERDR_PANE_ID=w1:p1 bounded python3 "$HOOK" sandbox; _idle; }
 _box; _procs "$box:/run/agent-session-name" "$proj:$proj"; _sandbox
 _check "the host names it in the pane" "$(_display)" "claude: meeting-deck"
-_check "under a session of its own, not the container's id" "$(ls "$STATE_DIR/sessions" | grep -c '^sa\.')" "0"
+_check "under a session of its own, not the container's id" "$(_count "$STATE_DIR/sessions" '^sa\.')" "0"
 _herdr_set 'd["panes"]["w1:p1"]["display"]="claude: left-behind"'; _sandbox
 _check "and shows it again in place of a topic left from before" "$(_display)" "claude: meeting-deck"
 _transcript "$ts" 1; FAKE_NAME="later-deck" _sandbox
@@ -851,7 +852,7 @@ _section "takes only session ids that are file names"
 _world; rm -f "$t"; _transcript "$t" 1
 _fire stop claude "../escape" "$t" w1:p1; _idle
 _check "no herdr call" "$(cat "$FAKE_HERDR.log" 2>/dev/null)" ""
-_check "no state" "$(ls "$XDG_STATE_HOME" 2>/dev/null | grep -c escape)" "0"
+_check "no state" "$(_count "$XDG_STATE_HOME" escape)" "0"
 
 _section "drops state an older version kept"
 for old in '{"name":"budget-review","applied":"budget-review","custom":"budget-review","named_at":1,"offset":0}' \
@@ -898,14 +899,14 @@ P="$STATE_DIR/panes"; mkdir -p "$P"; : > "$P/0123456789abcdef-w1:p1.jsonab12cd";
 mkdir -p "$STATE_DIR/sandbox-old" "$STATE_DIR/sandbox-live"; ln -s "$work" "$STATE_DIR/sandbox-old/link"
 : > "$STATE_DIR/sandbox-old/handoff.json"; _age 3456000 "$STATE_DIR/sandbox-old"
 _update claude sa "$t" w1:p1
-_check "old session state" "$(ls "$S" | grep -c '^gone')" "0"
-_check "but not a live session's" "$(ls "$S" | grep -c '^live\.')" "2"
-_check "nor one whose update still runs" "$(ls "$S" | grep -cE '^held\.(json|run\.flock)$')" "2"
-_check "stray files" "$(ls "$S" | grep -c '^live.jsonab12cd$')" "0"
-_check "but not one being written" "$(ls "$S" | grep -c '^new.jsonab12cd$')" "1"
+_check "old session state" "$(_count "$S" '^gone')" "0"
+_check "but not a live session's" "$(_count "$S" '^live\.')" "2"
+_check "nor one whose update still runs" "$(_count "$S" '^held\.(json|run\.flock)$')" "2"
+_check "stray files" "$(_count "$S" '^live.jsonab12cd$')" "0"
+_check "but not one being written" "$(_count "$S" '^new.jsonab12cd$')" "1"
 _check "a pane record's stray files" "$(ls "$P" | tr '\n' ,)" "0123456789abcdef-w1:p2.jsonab12cd,"
-_check "a hand-off folder its run left behind long ago, without following its links" "$(ls "$STATE_DIR" | grep -c '^sandbox-old$'),$(ls -d "$work" >/dev/null && echo kept)" "0,kept"
-_check "but not one a run may still use" "$(ls "$STATE_DIR" | grep -c '^sandbox-live$')" "1"
+_check "a hand-off folder its run left behind long ago, without following its links" "$(_count "$STATE_DIR" '^sandbox-old$'),$(ls -d "$work" >/dev/null && echo kept)" "0,kept"
+_check "but not one a run may still use" "$(_count "$STATE_DIR" '^sandbox-live$')" "1"
 rm -rf "$STATE_DIR/sandbox-live"
 _check "what older versions kept" "$(ls "$STATE_DIR" | tr '\n' ,)" "panes,sessions,"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null

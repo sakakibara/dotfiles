@@ -126,7 +126,7 @@ log=$(cat "$work/docker.log")
 grep -q no-handoff-folder "$work/docker.log" && { echo 'FAIL: the hand-off folder did not exist when the run started' >&2; exit 1; }
 leftover=$(find "$work/state/agent-session-name" -mindepth 1 2>/dev/null || true)
 [[ -z "$leftover" ]] || { echo "FAIL: the hand-off folder outlived its run: $leftover" >&2; exit 1; }
-name=$(sed -n 's|.*<\([^<>]*\)/agent-session-name/sandbox-\([^<>:]*\):/run/agent-session-name>.*|\2|p' "$work/docker.log" | head -1)
+name=$(LC_ALL=C sed -n 's|.*<\([^<>]*\)/agent-session-name/sandbox-\([^<>:]*\):/run/agent-session-name>.*|\2|p' "$work/docker.log" | head -1)
 [[ -n "$name" ]] || { echo 'FAIL: no hand-off folder name in the docker run' >&2; exit 1; }
 mkdir -p "$work/state/agent-session-name/sandbox-$name" && printf '{}\n' > "$work/state/agent-session-name/sandbox-$name/handoff.json"
 : > "$work/docker.log"
