@@ -8,6 +8,7 @@
 # mox: own approval_policy
 # mox: own approvals_reviewer
 # mox: own check_for_update_on_startup
+# mox: own features.hooks
 # mox: check "scripts/check/codex-config"
 # mox: when tool=codex
 sandbox_mode = "workspace-write"
@@ -30,3 +31,5 @@ insert_newline = ["shift-enter", "alt-enter", "ctrl-shift-j"]
 [sandbox_workspace_write]
 writable_roots = ["<secret:cmd:holt config | sed -n 's/^code_root = //p'>", "<secret:cmd:holt config | sed -n 's/^synced_root = //p'>"]
 # mox: end
+[features]
+hooks = true

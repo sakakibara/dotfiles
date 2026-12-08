@@ -9,6 +9,11 @@
             "command": "bash \"$HOME/.agents/hooks/instruction-trust-guard.sh\"",
             "timeout": 10,
             "statusMessage": "Reinforcing repository instruction boundaries"
+          },
+          {
+            "type": "command",
+            "command": "bash \"$HOME/.codex/herdr-agent-state.sh\" session",
+            "timeout": 10
           }
         ]
       },

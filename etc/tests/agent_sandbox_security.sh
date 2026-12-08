@@ -561,9 +561,10 @@ assert config["sandbox_workspace_write"] == {
         "<secret:cmd:holt config | sed -n 's/^synced_root = //p'>",
     ],
 }
+assert config["features"] == {"hooks": True}
 assert set(config) == {
     "tui", "sandbox_mode", "approval_policy", "approvals_reviewer",
-    "check_for_update_on_startup", "sandbox_workspace_write",
+    "check_for_update_on_startup", "sandbox_workspace_write", "features",
 }, "codex source defines content outside the owned settings"
 PY
 
