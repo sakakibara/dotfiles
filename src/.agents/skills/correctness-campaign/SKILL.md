@@ -85,4 +85,4 @@ Do not declare completion from confidence, a green narrow suite, or a clean pre-
 - Rewrite durable documentation as one current body.
 - Record exact verification evidence and known exceptions.
 - Produce a `session-handoff` if any work, decision, or risk remains in flight.
-- Keep outward-facing actions behind fresh explicit consent (a landing yes counts, as the consent non-negotiable defines it).
+- Keep outward-facing actions behind fresh explicit consent (a landing yes or a PR's merging yes counts, as the consent non-negotiable defines it).
