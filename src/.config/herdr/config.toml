@@ -57,9 +57,8 @@ resize_mode = "prefix+r"
 rename_pane = "prefix+shift+p"
 edit_scrollback = "prefix+e"        # scrollback opens in $EDITOR (nvim)
 
-# Tabs. Stepping is prefix-free on alt+[ / alt+] (vim-unimpaired [/] =
-# prev/next), pairing with the alt+,/. space steppers. Jump-to-tab stays on
-# prefix+1..9; create/rename/close stay prefix-guarded.
+# Tabs. Stepping is prefix-free on alt+[ / alt+].
+# Jump-to-tab stays on prefix+1..9; create/rename/close stay prefix-guarded.
 new_tab = "prefix+t"
 rename_tab = "prefix+shift+t"
 close_tab = "prefix+shift+c"
