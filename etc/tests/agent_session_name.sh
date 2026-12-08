@@ -240,7 +240,7 @@ _until() { for _ in $(seq "${3:-200}"); do [[ "$(eval "$1" 2>/dev/null)" == "$2"
 _count() { local f n=0; for f in "$1"/*; do [[ -e "$f" || -L "$f" ]] && [[ "${f##*/}" =~ $2 ]] && n=$((n+1)); done; echo "$n"; }
 # The same, failing the test when it never does.
 _wait() { _until "$2" "$3" "${4:-200}" || _check "$1" "$(eval "$2" 2>/dev/null)" "$3"; }
-_idle() { _wait "hooks finished" 'pgrep -f "^[^ ]*python[^ ]* $HOOK (start|stop|end|update) " >/dev/null && echo busy' ""; }
+_idle() { _wait "hooks finished" 'pgrep -f "^[^ ]*[Pp]ython[^ ]* $HOOK (start|stop|end|update) " >/dev/null && echo busy' ""; }
 
 # herdr world: panes w1:p1 and w1:p2 on terminals t1 and t2, with no tokens.
 # Kill every fake agent, as a crash would, and wait for their watchers.
@@ -457,7 +457,7 @@ FAKE_NAME="minutes-cleanup" _fire stop claude sa "$t" w1:p1; _idle
 _check "reports go on after the state is lost" "$(_topic)" "minutes-cleanup"
 _world; rm -f "$t" "$tb"; _transcript "$t" 1
 FAKE_PS_SLOW=1 _fire stop claude sa "$t" w1:p1 & first=$!
-_wait "the Stop is looking at its processes" 'pgrep -f "^[^ ]*python[^ ]* $HOOK stop " >/dev/null && echo yes' yes
+_wait "the Stop is looking at its processes" 'pgrep -f "^[^ ]*[Pp]ython[^ ]* $HOOK stop " >/dev/null && echo yes' yes
 _fire start claude sb "$tb" w1:p1; wait "$first"; _idle
 _check "a hook is ordered by when it fired" "$(_topic)" ""
 
