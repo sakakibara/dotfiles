@@ -466,6 +466,8 @@ alias la="ls -la"
 fs() { [ $# -gt 0 ] || { print -u2 "usage: fs FILE..."; return 2; }; wc -c "$@"; }
 alias df="df -h"
 
+codex() { "$HOME/.local/bin/codex" "$@"; }
+
 # Load local configuration
 [[ -r "${HOME}/.zshrc.local" ]] && source "${HOME}/.zshrc.local"
 

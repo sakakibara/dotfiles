@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+shim_marker="mox-codex-shim"
+
+real=""
+IFS=: read -ra path_dirs <<<"$PATH"
+for dir in ${path_dirs[@]+"${path_dirs[@]}"}; do
+  cand="$dir/codex"
+  [ -f "$cand" ] && [ -x "$cand" ] || continue
+  [ "$cand" -ef "$0" ] && continue
+  head -c 4096 "$cand" 2>/dev/null | grep -q "shim_marker=\"$shim_marker\"" && continue
+  real="$cand"
+  break
+done
+
+if [ -z "$real" ]; then
+  echo "codex shim: no codex binary found on PATH" >&2
+  exit 127
+fi
+
+if [ "${HERDR_ENV:-}" = 1 ]; then
+  for arg in "$@"; do
+    [ "$arg" = --no-daemon ] && exec "$real" "$@"
+  done
+  "$real" --no-daemon --version </dev/null >/dev/null 2>&1 && exec "$real" --no-daemon "$@"
+fi
+exec "$real" "$@"
