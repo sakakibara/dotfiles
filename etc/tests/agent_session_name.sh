@@ -180,7 +180,8 @@ EOF
 # Fake agent processes: python under an agent's or a runtime's name, running
 # a script that runs the rest of its arguments, touches $DETACH_DONE when that
 # returns, and then keeps running, as an agent does, until it is killed.
-for name in claude codex node; do ln -s "$(command -v python3)" "$work/agents/$name"; done
+python_bin=$(python3 -c 'import os, sys; app = os.path.join(sys.base_prefix, "Resources/Python.app/Contents/MacOS/Python"); print(app if os.access(app, os.X_OK) else sys.executable)')
+for name in claude codex node; do ln -s "$python_bin" "$work/agents/$name"; done
 linger='subprocess.run(command)\nopen(os.environ["DETACH_DONE"], "a").close()\nwhile True:\n    time.sleep(3600)\n'
 printf "import os, subprocess, sys, time\ncommand = sys.argv[1:]\n$linger" > "$work/agents/run.py"
 cp "$work/agents/run.py" "$work/agents/codex.js"
