@@ -112,12 +112,16 @@ Nothing re-runs CI on a release branch, so a test that depends on something outs
 
 ## Releases
 
-A commit is tested when it is the squash commit of a merged PR whose head has a passing `ci-ok` and the same tree. Tag only a tested commit on a branch of the release-branch set that has tags (not a version branch), and check it first; a tag can follow its merge at once. The check, given `$sha`, `$repo` (`owner/name`), and a token with `contents`, `checks`, and `pull-requests` read:
+A commit is tested when it is the squash commit of a merged PR whose head has a passing `ci-ok` and the same tree. GitHub links a squash commit to its PR a few seconds after the merge, so the check asks again while it finds none. Tag only a tested commit on a branch of the release-branch set that has tags (not a version branch), and check it first; a tag can follow its merge at once. The check, given `$sha`, `$repo` (`owner/name`), and a token with `contents`, `checks`, and `pull-requests` read:
 
 ```sh
 [ -n "$repo" ] && r=repos/$repo &&
-head=$(gh api "$r/commits/$sha/pulls" --jq \
-  ".[] | select(.merged_at != null and .merge_commit_sha == \"$sha\") | .head.sha") &&
+for i in 1 2 3 4 5 6; do
+  head=$(gh api "$r/commits/$sha/pulls" --jq \
+    ".[] | select(.merged_at != null and .merge_commit_sha == \"$sha\") | .head.sha") || { head=; break; }
+  [ -n "$head" ] && break
+  [ "$i" = 6 ] || sleep 10
+done &&
 [ -n "$head" ] &&
 ok=$(gh api "$r/commits/$head/check-runs?check_name=ci-ok&app_id=15368" \
   --jq '[.check_runs[] | select(.conclusion == "success")] | length') &&
@@ -139,8 +143,12 @@ steps:
       b=$(git branch -r --contains "$sha" --format='%(refname:lstrip=3)' | grep -Ex 'main|zig-[0-9]+\.[0-9]+|v[0-9]+(\.[0-9]+)?\.x' || true)
       [ -n "$b" ] || { echo "tag is on no branch that releases"; exit 1; }
       [ -n "$repo" ] && r=repos/$repo &&
-      head=$(gh api "$r/commits/$sha/pulls" --jq \
-        ".[] | select(.merged_at != null and .merge_commit_sha == \"$sha\") | .head.sha") &&
+      for i in 1 2 3 4 5 6; do
+        head=$(gh api "$r/commits/$sha/pulls" --jq \
+          ".[] | select(.merged_at != null and .merge_commit_sha == \"$sha\") | .head.sha") || { head=; break; }
+        [ -n "$head" ] && break
+        [ "$i" = 6 ] || sleep 10
+      done &&
       [ -n "$head" ] &&
       ok=$(gh api "$r/commits/$head/check-runs?check_name=ci-ok&app_id=15368" \
         --jq '[.check_runs[] | select(.conclusion == "success")] | length') &&
