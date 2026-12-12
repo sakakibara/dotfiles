@@ -5,7 +5,7 @@ symlink = true
 symlink = true
 
 [".claude/settings.json"]
-own = ["attribution", "hooks", "enabledPlugins", "extraKnownMarketplaces", "statusLine", "tui", "agentPushNotifEnabled", "permissions.additionalDirectories"]
+own = ["attribution", "hooks", "enabledPlugins", "extraKnownMarketplaces", "statusLine", "tui", "agentPushNotifEnabled", "permissions.additionalDirectories", "env.GIT_CONFIG_COUNT", "env.GIT_CONFIG_KEY_0", "env.GIT_CONFIG_VALUE_0", "env.GIT_CONFIG_KEY_1", "env.GIT_CONFIG_VALUE_1"]
 
 [".claude/skills"]
 symlink = true

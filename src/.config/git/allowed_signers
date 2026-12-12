@@ -1,4 +1,7 @@
 sho@sakakibara.dev namespaces="git" <data.signing.personal_key>
+# mox: for agent in "data/agent_signing_keys.toml"
+sho@sakakibara.dev namespaces="git" <agent.key>
+# mox: end
 # mox: when profile=work and email and signing_work_key
 <machine.email> namespaces="git" <machine.signing_work_key>
 # mox: end
