@@ -18,16 +18,34 @@ if [ -n "$hooks_dir" ] && [ -x "$hooks_dir/hooks/$name" ]; then
   "$hooks_dir/hooks/$name" "$@" || exit $?
 fi
 
-if [ "$name" = commit-msg ] && [ -f "$HOME/.agents/hooks/commit-msg-check.py" ]; then
+mode=""
+if [ "$name" = commit-msg ]; then
+  mode=final
+elif [ "$name" = prepare-commit-msg ]; then
+  version=$(git version 2>/dev/null) || version=""
+  version=${version#git version }
+  major=${version%%.*}
+  minor=${version#*.}
+  minor=${minor%%.*}
+  case "$major$minor" in
+    "" | *[!0-9]*) mode=prepare ;;
+    *) if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 54 ]; }; then mode=prepare; fi ;;
+  esac
+fi
+
+if [ -n "$mode" ] && [ -f "$HOME/.agents/hooks/commit-msg-check.py" ]; then
   # Refuse rather than skip. A check that quietly stops running is the failure
-  # this exists to prevent; --no-verify is the deliberate way past it.
+  # this exists to prevent; COMMIT_RULES=off is the deliberate way past it.
   for py in python3 python; do
     if command -v "$py" >/dev/null 2>&1; then
+      if [ "$mode" = prepare ]; then
+        exec "$py" "$HOME/.agents/hooks/commit-msg-check.py" --prepare "$@"
+      fi
       exec "$py" "$HOME/.agents/hooks/commit-msg-check.py" "$@"
     fi
   done
   echo "commit rejected: no python interpreter, so the commit message cannot be checked." >&2
-  echo "  Install python3, or use --no-verify deliberately for this one commit." >&2
+  echo "  Install python3, or set COMMIT_RULES=off deliberately for this one commit." >&2
   exit 1
 fi
 

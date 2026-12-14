@@ -9,6 +9,9 @@
 	hooksPath = ~/.config/git/hooks
 	autocrlf = input
 	whitespace = space-before-tab,tab-in-indent,trailing-space
+[hook "commit-rules"]
+	command = python3 \"$HOME/.agents/hooks/commit-msg-check.py\" --prepare
+	event = prepare-commit-msg
 [apply]
 	whitespace = fix
 [push]
