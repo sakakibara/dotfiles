@@ -140,6 +140,7 @@ jobs:
             asset: nvim-macos-arm64
             sha256: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - name: Install Neovim
@@ -179,7 +180,7 @@ jobs:
           export XDG_DATA_HOME="$SMOKE_DIR/data"
           export XDG_CACHE_HOME="$SMOKE_DIR/cache"
           export XDG_STATE_HOME="$SMOKE_DIR/state"
-          nvim --headless +q
+          nvim --headless +qa
 
   theme-tests-bash:
     name: Theme tests (${{ matrix.os }})
