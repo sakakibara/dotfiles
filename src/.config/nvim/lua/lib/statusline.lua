@@ -601,8 +601,8 @@ function M.setup()
   on({ "DiagnosticChanged" }, {}, { "diag" })
   on({ "LspAttach", "LspDetach" }, {}, { "lsp" })
   on({ "OptionSet" }, { pattern = { "fileformat", "fileencoding", "bomb", "filetype" } }, { "enc", "bom", "fmt", "ft" })
-  on({ "OptionSet" }, { pattern = { "readonly", "modifiable", "buftype", "filetype" } }, { "path" })
-  on({ "BufModifiedSet", "BufFilePost", "DirChanged", "FileType" }, {}, { "path" })
+  on({ "OptionSet" }, { pattern = { "readonly", "modifiable", "buftype", "filetype", "modified" } }, { "path" })
+  on({ "BufFilePost", "DirChanged", "FileType" }, {}, { "path" })
   on({ "VimResized" }, {}, { "lsp" })
 
   vim.api.nvim_create_autocmd("User", {
