@@ -9,7 +9,9 @@ everything. It is also a Bash hook, so a script written with another tool and
 then executed is invisible to it whatever it contains. The commit-msg hook
 and review remain the layers that see the result.
 
-Blocked, per command segment (split on ; && & || | and newline). The staging verb
+Blocked, per command segment (split on ; && & || | and newline; a quoted
+argument of a git or gh command that never runs its arguments is one word). The
+staging verb
 is read as either of its two spellings, and a long option is matched by
 prefix because git accepts any unambiguous abbreviation:
   a blanket staging flag, alone or inside a cluster
@@ -165,8 +167,11 @@ def names_cwd_or_parent(arg):
     which stages the whole tree as surely as `.` does."""
     if not arg.startswith(("/", "~")):
         return False
-    target = os.path.realpath(os.path.expanduser(arg))
-    here = os.path.realpath(os.getcwd())
+    try:
+        target = os.path.realpath(os.path.expanduser(arg))
+        here = os.path.realpath(os.getcwd())
+    except ValueError:
+        return False
     return here == target or here.startswith(target.rstrip("/") + "/")
 
 
@@ -274,18 +279,29 @@ def check_segment(segment):
     elif verb == "commit":
         if "--dry-run" in rest:
             return None
-        skip_value = False
-        for a in rest:
+        skip_value, paths = False, []
+        for k, a in enumerate(rest):
             if skip_value:
                 skip_value = False
                 continue
             if a == "--":
+                paths.extend(rest[k + 1:])
                 break
-            if a in ("-m", "-F", "-C", "-c", "--message", "--file", "--reuse-message", "--reedit-message", "-t", "--template"):
+            if a in ("-m", "-F", "-C", "-c", "--message", "--file", "--reuse-message", "--reedit-message", "-t", "--template",
+                     "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer"):
                 skip_value = True
                 continue
             if a in ("-a", "-i", "-p") or is_long_prefix(a, COMMIT_LONG) or commit_cluster_stages(a):
                 return f"'git commit {a}' stages every tracked change. Stage explicit paths first: git add path/to/file"
+            if not a.startswith("-"):
+                paths.append(a)
+        try:
+            shlex.split(segment)
+        except ValueError:
+            paths = []
+        blanket = blanket_pathspec(paths)
+        if blanket:
+            return f"'git commit {blanket}' commits every tracked change. Stage explicit paths first: git add path/to/file"
     elif verb == "stash":
         if any(a in ("-h", "--help") for a in rest):
             return None
@@ -309,6 +325,287 @@ def check_segment(segment):
     return None
 
 
+LITERAL_GIT = {"commit", "tag", "notes", "stash", "merge", "revert"}
+CONTEXT = ("#", "`", "$(", "${", "$[", "((", "<<", "=(", ">(", "<(", "exec")
+DEFINITION = re.compile(r"\(\s*\)|\bfunction\b|\balias\b")
+LITERAL_GH = {"pr", "issue", "release", "api"}
+MESSAGE_OPTIONS = {"git": {"-m", "--message"}, "gh": {"-b", "--body", "-t", "--title", "-n", "--notes"}}
+GH_FIELDS = {"-f", "-F", "--field", "--raw-field"}
+VALUED = {
+    "git": {"-C", "-m", "--message", "-F", "--file", "-c", "--reedit-message", "--reuse-message", "-t",
+            "--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer",
+            "--pathspec-from-file"},
+    "gh": {"-b", "--body", "-t", "--title", "-n", "--notes", "-f", "-F", "--field", "--raw-field", "-R",
+           "--repo", "-B", "--base", "-H", "--head", "-a", "--assignee", "-l", "--label", "-m",
+           "--milestone", "-p", "--project", "-r", "--reviewer", "-X", "--method", "--header", "-q",
+           "--jq", "--template", "--input", "--body-file", "--notes-file", "--target"},
+}
+
+
+def takes_literals(owner):
+    try:
+        words = shlex.split(owner)
+    except ValueError:
+        return False
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
+        words = words[1:]
+    if words[:1] == ["gh"]:
+        return "gh" if len(words) > 1 and words[1] in LITERAL_GH else None
+    if words[:1] != ["git"]:
+        return None
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] != "-C":
+            return None
+        i += 2
+    return "git" if i < len(words) and words[i] in LITERAL_GIT else None
+
+
+def message_slot(owner, tool):
+    try:
+        words = shlex.split(owner)
+    except ValueError:
+        return False
+    glued = not owner[-1:].isspace()
+    i = 1
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            return False
+        if i == len(words) - 1:
+            return w in MESSAGE_OPTIONS[tool] or glued and w.startswith("--") and w.endswith("=") \
+                and w[:-1] in MESSAGE_OPTIONS[tool]
+        if tool == "gh" and w in GH_FIELDS and i == len(words) - 2 and glued and words[-1].endswith("="):
+            return True
+        i += 2 if w in VALUED[tool] else 1
+    return False
+
+
+def quote_end(cmd, i):
+    if cmd[i] == "'":
+        end = cmd.find("'", i + 1)
+        return None if end < 0 else end + 1
+    j = i + (2 if cmd[i] == "$" else 1)
+    close = "'" if cmd[i] == "$" else '"'
+    while j < len(cmd):
+        if cmd[j] == "\\":
+            j += 2
+            continue
+        if cmd[j] == close:
+            return j + 1
+        j += 1
+    return None
+
+
+EXPANSIONS = ("`", "$(", "${", "$[")
+WHITESPACE = re.compile(r"\s")
+SPECIAL = re.compile(r"""[\\;&|\n'"$>]""")
+CAT_MESSAGE = re.compile(r"""((?:^|\s)(?:-m|--message)(?:\s+|=))"\$\(\s*cat\s*<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\3[ \t]*$""")
+
+
+def quote_state(text, state=None):
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if state == "'":
+            if ch == "'":
+                state = None
+        elif ch == "\\":
+            i += 1
+        elif state in ('"', "$'"):
+            if ch == ("'" if state == "$'" else '"'):
+                state = None
+        elif text.startswith("$$", i):
+            i += 1
+        elif text.startswith("$'", i):
+            state = "$'"
+            i += 1
+        elif ch in "'\"":
+            state = ch
+        i += 1
+    return state
+
+
+class Prefix:
+    def __init__(self, tokens):
+        self.tokens, self.state, self.seen, self.definition = tokens, None, set(), False
+
+    def add(self, line):
+        self.state = quote_state(line + "\n", self.state)
+        self.seen.update(t for t in self.tokens if t in line)
+        self.definition = self.definition or bool(DEFINITION.search(line))
+
+    def unsure(self, part):
+        return bool(self.seen) or any(t in part for t in self.tokens) or self.definition \
+            or bool(DEFINITION.search(part))
+
+
+def lift_cat_messages(cmd):
+    lines, out, i, done, lifted = cmd.split("\n"), [], 0, Prefix(CONTEXT), []
+    if "\0" in cmd:
+        return cmd, lifted
+    while i < len(lines):
+        line = lines[i]
+        m = CAT_MESSAGE.search(line)
+        if not m or done.unsure(line[:m.start(1)]) or quote_state(line[:m.start(1)], done.state) is not None:
+            out.append(line)
+            done.add(line)
+            i += 1
+            continue
+        dash, delim, j, rest = m.group(2) == "-", m.group(4), i + 1, None
+        unsafe = "'\"`()" if m.group(3) else "'\"`()$\\"
+        while j < len(lines):
+            if (lines[j].lstrip("\t") if dash else lines[j]) == delim:
+                k = j + 1
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if k < len(lines) and lines[k].lstrip(" \t").startswith(')"'):
+                    rest, j = lines[k].lstrip(" \t")[2:], k
+                break
+            if any(c in lines[j] for c in unsafe):
+                break
+            j += 1
+        if rest is None:
+            out.append(line)
+            done.add(line)
+            i += 1
+            continue
+        start = m.start(1) + len(m.group(1))
+        lifted.append("\n".join([line[start:]] + lines[i + 1:j]) + "\n" + lines[j][:len(lines[j]) - len(rest)])
+        lines[j] = line[:start] + f'"\0{len(lifted) - 1}\0"' + rest
+        i = j
+    return "\n".join(out), lifted
+
+def option_before(segment):
+    tail, k = "", len(segment)
+    while k:
+        k -= 1
+        tail = segment[k][-256:] + tail
+        core = tail.rstrip()
+        if len(core) > 256 or WHITESPACE.search(core):
+            break
+    tail = tail.rstrip().replace("'", "").replace('"', "")
+    word = tail.split()[-1] if tail.split() else ""
+    return word.endswith("=") or word in MESSAGE_OPTIONS["git"] | MESSAGE_OPTIONS["gh"]
+
+
+def joined(text):
+    out, i, state, comment = [], 0, None, False
+    while i < len(text):
+        ch = text[i]
+        if comment:
+            comment = ch != "\n"
+        elif state == "'":
+            state = None if ch == "'" else state
+        elif ch == "\\":
+            if text.startswith("\\\n", i) and state != "$'":
+                i += 2
+                continue
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif state:
+            state = None if ch == state[-1] else state
+        elif text.startswith("$$", i):
+            out.append("$$")
+            i += 2
+            continue
+        elif text.startswith("$'", i):
+            state = "$'"
+            out.append("$'")
+            i += 2
+            continue
+        elif ch in "'\"":
+            state = ch
+        elif ch == "#" and (not out or out[-1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            comment = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def mask_messages(cmd):
+    if "'" not in cmd and '"' not in cmd:
+        return cmd
+    cmd, lifted = lift_cat_messages(cmd)
+    out, segment, raw, i = [], [], [], 0
+    state = {"seen": set(), "tail": "", "definition": False, "segment": "", "redirect": False, "checks": 0}
+
+    def finish(piped=False):
+        keep = piped or state["redirect"] or any(t in state["segment"] for t in CONTEXT)
+        out.append("".join(raw) if keep else "".join(segment))
+        state["segment"], state["redirect"] = "", False
+
+    def expose(text):
+        window = state["tail"] + text
+        state["seen"].update(t for t in CONTEXT if t in window)
+        state["definition"] = state["definition"] or bool(DEFINITION.search(window))
+        state["tail"] = window[-8:]
+        state["segment"] += text
+
+    while i < len(cmd):
+        special = SPECIAL.search(cmd, i)
+        stop = special.start() if special else len(cmd)
+        if stop > i:
+            segment.append(cmd[i:stop])
+            raw.append(cmd[i:stop])
+            expose(cmd[i:stop])
+            i = stop
+            continue
+        ch = cmd[i]
+        if ch == "\\":
+            segment.append(cmd[i:i + 2])
+            raw.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if ch in ";&|\n":
+            finish(ch == "|" and cmd[i + 1:i + 2] != "|" and cmd[i - 1:i] != "|")
+            out.append(ch)
+            expose(ch)
+            state["segment"], state["checks"] = "", 0
+            segment, raw = [], []
+            i += 1
+            continue
+        if cmd.startswith("$$", i):
+            segment.append("$$")
+            raw.append("$$")
+            expose("$$")
+            i += 2
+            continue
+        if ch in "'\"" or cmd.startswith("$'", i):
+            end = quote_end(cmd, i)
+            if not end:
+                segment.append(cmd[i:])
+                raw.append(cmd[i:])
+                expose(cmd[i:])
+                break
+            region = cmd[i:end]
+            sentinel = re.fullmatch(r'"\0(\d+)\0"', region) if lifted else None
+            if sentinel:
+                region = lifted[int(sentinel.group(1))]
+            live = [t for t in EXPANSIONS if t in region] if ch == '"' and not sentinel else []
+            literal = False
+            if not live and not state["seen"] and not state["definition"] and option_before(segment) \
+                    and state["checks"] < 32:
+                state["checks"] += 1
+                owner = "".join(segment).replace("\\\n", " ")
+                tool = takes_literals(owner)
+                literal = tool and message_slot(owner, tool)
+            segment.append("MSG" if literal else region)
+            raw.append(region)
+            expose(" ".join(live))
+            i = end
+            continue
+        if ch == ">":
+            state["redirect"] = True
+        segment.append(ch)
+        raw.append(ch)
+        expose(ch)
+        i += 1
+    finish()
+    return "".join(out)
+
+
 def main():
     try:
         cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
@@ -316,8 +613,8 @@ def main():
         return 0
     if not cmd or "git" not in cmd:
         return 0
-    cmd = cmd.replace("\\\n", " ")
-    for segment in SEGMENT.split(cmd):
+    masked = mask_messages(cmd)
+    for segment in SEGMENT.split(joined(masked)) + SEGMENT.split(masked.replace("\\\n", " ")):
         reason = check_segment(segment)
         if reason:
             print(f"BLOCKED: {reason}", file=sys.stderr)

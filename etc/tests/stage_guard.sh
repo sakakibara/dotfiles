@@ -162,5 +162,70 @@ _allowed 'git stash push -m wip src/a.py'
 _allowed 'git commit -m "-am is a message, not flags"'
 _allowed 'git commit -m "(parenthesised)"'
 
+_section "a quoted argument of a git or gh command that never runs it is one word"
+_allowed "git commit -m 'docs: never stage blindly; git add . is refused'"
+_allowed "gh pr create --body 'run tests | git add -A is banned'"
+_allowed 'git commit -m "line one
+git add -A is refused"'
+_allowed "git stash push -m 'wip; git add .' -- file"
+_allowed "git -C repo tag -a v1 -m \"a; git add -A\""
+_allowed $'git commit -m \'it\'"\'"\'s; git add -A\''
+_allowed "git stash push -m 'wip' src/a.py"
+_allowed "git commit -m 'Fix the parser' -- src/a.py"
+_allowed "git commit -m 'Fix the parser' src/a.py"
+_allowed $'git commit -m "$(cat <<\'EOF\'\nRefuse blanket staging\n\ngit add -A is refused; name the paths\nEOF\n)"'
+_allowed "git stash push -- 'src/a.py'"
+_allowed "git commit -m 'fix the function; git add . is refused'"
+
+_section "and only that: quotes elsewhere, or after a comment, heredoc or substitution, split as before"
+for c in "git commit -m 'x' && git add ." "git commit -m \"it's\"; git add -A" \
+         "echo 'a; git commit -m 'b; git add -A; c'" \
+         "git commit -m 'a; git add -A ' | sh" "git commit -m 'a; git add -A ' 2>&1 | sh" \
+         "git commit -m 'a; git add -A ' > >(sh)" "git log --format='x; git add -A ' | sh" \
+         "git -c alias.x='!sh' commit -m 'a; git add -A '" "bash -c 'true; git add -A '" \
+         $'# it\'s\ngit commit -m \'a; git add -A \'' \
+         $'cat <<EOF\ndon\'t\nEOF\ngit commit -m \'a; git add -A \'' \
+         $'git commit -m "$(date)"; git commit -m \'a; git add -A \'' \
+         $'true # don\'t\ngit add -A # \'' $'echo "$(true; git add -A )"' \
+         'git commit -m "$(date)" -a' $'git status $[1<<2]\ngit add -A' \
+         $'git -c alias.x=\'!sh\' x <<EOF\ngit add -A\nEOF' \
+         $'git commit -m "$(cat <<\'EOF\'\nAdd the thing\nEOF\n)" -a' $'git commit -m "$(cat <<\'EOF\'\nAdd the thing\nEOF\n)" --all' $'git commit -m "$(cat <<\'EOF\'\nAdd the thing\nEOF\n)" -- .' $'git commit -m "$(cat <<\'EOF\'\nAdd the thing\nEOF\n)" :/' "git commit -m 'Rename \`foo\`; update callers' -a" "git commit -m 'Fix #12; tidy' -a" 'git commit -m "Tidy" -m "Refs #3; see it" -a' 'git commit --author="A <a@x>" -m "a; b" -a' "git commit -m 'Fix the parser' ." "git commit -m 'Fix the parser' -- ." "git commit -m 'Fix the parser' :/" "git stash push -m -m '.'" "git commit -m 'Add the thing' -m -m '-a'" "git commit -t -m '-a'" "git commit -C -m '-a'" "git -c core.pager=cat commit -m 'a; git add -A '" "git commit -m 'x; git add -A ' >f" "git commit -m 'fix the thing' -a" "git commit -m \"x\" --all" "git -C repo commit -m 'x' -a" \
+         "git commit -F 'msg.txt' -a" "git commit -m 'x' -i .env" "git commit \"-a\" -m x" "git commit '-am' msg" \
+         "git commit -m 'a' -m \"\$(date; git add -A )\"" "git commit -m 'a;b' \$(true; git add -A )" \
+         $'git commit -m "${x:-"\'"}" ; git add -A ; echo \'\'' \
+         "git log -1 \${a['\$(true; git add -A >&2)']}" "git commit -F =(sh -c 'true; git add -A ')" \
+         "exec > >(sh); git commit -m 'x; git add -A '" "git grep -O'true; git add -A; true' -e foo" \
+         "git() { sh -c \"\$*\"; }; git commit -m 'x; git add -A '"; do _blocked "$c"; done
+
+_section "a heredoc message is one word only where every shell reads it as one"
+for c in $'git commit -m "$(cat <<\'EOF\'\nfirst\nEOF)"\ngit add -A\ngit commit -m "$(cat <<\'EOF\'\nsecond\nEOF\n)"' \
+         $'git commit -m "$(cat <<\'EOF\'\nfirst\nEOF)" && git add -A && git commit -m "$(cat <<\'EOF\'\nsecond\nEOF\n)"' \
+         $'sh -c -m "$(cat <<\'EOF\'\ngit add -A\nEOF\n)"' $'bash -c -m "$(cat <<\'EOF\'\ngit add -A\nEOF\n)"' \
+         $'git commit -m "$(cat <<\'EOF\'\nChanges:\n1) quote the "name\ngit add -A\nEOF\n)"' \
+         $'git commit -m "$(cat <<EOF\n$(true)\ngit add -A\nEOF\n)"' \
+         $'echo $$\'\\\' x \'; git commit -m \'; git add -A; echo \'\'' \
+         'git commit --message= "-a"' "git commit -m x -- -m '.'" "git commit -- -m '.'" \
+         $'git commit -m "$(cat <<\'EOF\'\nmsg\\\nEOF\ngit add -A\nEOF\n)"' \
+         $'git status # trailing \\\ngit add -A' \
+         $'# stage everything \\\ngit add -A' \
+         $'git status # C:\\\ngit add .' \
+         $'echo done \\\\\ngit add -A' \
+         $'git \\\n  add -A' \
+         $'echo a\\ #x; git add \\\n  -A\n' \
+         $'cat <<EOF > notes.txt\ndon\'t\nEOF\ngit add \\\n  -A\n' \
+         $'(true)#c c \\\ngit add -A\n' \
+         $'# see $(x) \\\ngit add -A\n' \
+         $'echo "${x:-"don\'t"}"; git add \\\n  -A\n' \
+         $'echo a\\;#x; git add \\\n  -A\n' \
+         $'git commit -F - <<\'EOF\'\nfix: don\'t crash\nEOF\ngit add \\\n  -A\n'; do _blocked "$c"; done
+for c in "git commit --fixup ':/'" "git commit --author '/' -m x" "git commit --date . -m x" \
+         "git commit --message='Fix it; git add -A is refused'" \
+         "gh api repos/o/r/issues -f body='git add -A; done'" \
+         'git commit -m "Allow . in names; add tests" 2>&1 | tail -3' \
+         'git commit -m "Strip leading / ; normalize" 2>&1 | tail -3' \
+         'cd "$(git rev-parse --show-toplevel)" && git commit -m "Treat * as literal; escape globs"' \
+         $'git status # check\ngit commit -m "Treat * as glob; add test"' \
+         $'echo a\\ #x \\\ngit add -A'; do _allowed "$c"; done
+
 printf '\n%d passed, %d failed\n' "$passes" "$fails"
 exit "$((fails > 0 ? 1 : 0))"
