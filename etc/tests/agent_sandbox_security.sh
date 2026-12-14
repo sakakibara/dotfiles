@@ -590,9 +590,17 @@ assert config["sandbox_workspace_write"] == {
     ],
 }
 assert config["features"] == {"hooks": True}
+assert config["shell_environment_policy"] == {"set": {
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "gpg.ssh.program",
+    "GIT_CONFIG_VALUE_0": "ssh-keygen",
+    "GIT_CONFIG_KEY_1": "user.signingkey",
+    "GIT_CONFIG_VALUE_1": "~/.ssh/agent-signing/id_ed25519",
+}}
 assert set(config) == {
     "tui", "sandbox_mode", "approval_policy", "approvals_reviewer",
     "check_for_update_on_startup", "sandbox_workspace_write", "features",
+    "shell_environment_policy",
 }, "codex source defines content outside the owned settings"
 PY
 
