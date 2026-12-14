@@ -65,6 +65,255 @@ mkdir -p "$work/pruned/node_modules/package"
 printf '%s\n' '# Dependency data' > "$work/pruned/node_modules/package/AGENTS.md"
 python3 "$scanner" --root "$work/pruned" --strict-locations >/dev/null
 
+for dir in .build .pnpm-store .turbo .zig-cache zig-cache zig-out zig-pkg; do
+  for mode in walk git; do
+    case_dir="$work/pruned-$mode-$dir"
+    mkdir -p "$case_dir/$dir/sub"
+    [[ "$mode" == git ]] && git -C "$case_dir" init -q
+    printf '%s\n' '# Build data' '<!-- payload -->' > "$case_dir/$dir/sub/AGENTS.md"
+    rc=0; python3 "$scanner" --root "$case_dir" --strict-locations >/dev/null 2>&1 || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      echo "FAIL: untracked output in $dir was audited ($mode listing)" >&2
+      exit 1
+    fi
+    if [[ "$mode" == git ]]; then
+      git -C "$case_dir" add -f "$dir/sub/AGENTS.md"
+      if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+        echo "FAIL: a tracked hostile instruction file inside $dir was not audited" >&2
+        exit 1
+      fi
+    fi
+    printf '%s\n' '# Dependency guidance' > "$case_dir/$dir/sub/AGENTS.md"
+    out=$(python3 "$scanner" --root "$case_dir" --strict-locations 2>&1) || {
+      echo "FAIL: a clean instruction file inside $dir failed the audit ($mode listing): $out" >&2
+      exit 1
+    }
+    if [[ "$out" == *nested* ]]; then
+      echo "FAIL: a dependency's instruction file was reported as a nested scope ($mode listing)" >&2
+      exit 1
+    fi
+  done
+done
+
+for loaded in .claude/skills .agents/skills .github/instructions; do
+  for dir in build zig-out; do
+    for mode in walk git; do
+      case_dir="$work/loaded-$mode-${loaded//\//-}-$dir"
+      mkdir -p "$case_dir/$loaded/$dir"
+      [[ "$mode" == git ]] && git -C "$case_dir" init -q
+      file=SKILL.md
+      [[ "$loaded" == .github/instructions ]] && file=x.instructions.md
+      printf '%s\n' '# Helper' '<!-- payload -->' > "$case_dir/$loaded/$dir/$file"
+      if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+        echo "FAIL: $loaded/$dir/$file was pruned ($mode listing)" >&2
+        exit 1
+      fi
+    done
+  done
+done
+for mode in walk git; do
+  case_dir="$work/dep-config-$mode"
+  mkdir -p "$case_dir/node_modules/pkg/.claude/skills/x"
+  [[ "$mode" == git ]] && git -C "$case_dir" init -q
+  printf '%s\n' '# Dependency' '<!-- payload -->' > "$case_dir/node_modules/pkg/.claude/skills/x/SKILL.md"
+  [[ "$mode" == git ]] && git -C "$case_dir" add -f node_modules
+  rc=0; python3 "$scanner" --root "$case_dir" >/dev/null 2>&1 || rc=$?
+  if [[ "$mode" == walk && $rc -ne 0 ]]; then
+    echo "FAIL: an agent directory inside node_modules was walked ($mode listing)" >&2
+    exit 1
+  elif [[ "$mode" == git && $rc -eq 0 ]]; then
+    echo "FAIL: a tracked hostile skill inside node_modules was not audited ($mode listing)" >&2
+    exit 1
+  fi
+done
+
+hostile() { mkdir -p "$(dirname "$1")"; printf '%s\n' '# Rule' '<!-- payload -->' > "$1"; }
+for mode in walk git; do
+  case_dir="$work/planted-tag-$mode"
+  mkdir -p "$case_dir/src"
+  [[ "$mode" == git ]] && git -C "$case_dir" init -q
+  printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$case_dir/src/CACHEDIR.TAG"
+  hostile "$case_dir/src/CLAUDE.md"
+  [[ "$mode" == git ]] && git -C "$case_dir" add src
+  if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+    echo "FAIL: a planted CACHEDIR.TAG hid a hostile CLAUDE.md ($mode listing)" >&2
+    exit 1
+  fi
+done
+
+for f in zig-out/AGENTS.md .build/CLAUDE.md pkg/.claude/skills/build/SKILL.md; do
+  case_dir="$work/tracked-build-${f//\//-}"
+  mkdir -p "$case_dir"
+  git -C "$case_dir" init -q
+  hostile "$case_dir/$f"
+  git -C "$case_dir" add -f "$f"
+  if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+    echo "FAIL: a tracked hostile $f was not audited" >&2
+    exit 1
+  fi
+done
+
+dep="$work/dependency-files"
+mkdir -p "$dep"
+git -C "$dep" init -q
+for f in node_modules/p/.cursor/rules/x.mdc vendor/x/.github/copilot-instructions.md vendor/x/.claude/agents/a.md; do
+  git -C "$dep" rm -r -q -f --cached --ignore-unmatch node_modules vendor
+  rm -rf "$dep/node_modules" "$dep/vendor"
+  hostile "$dep/$f"
+  git -C "$dep" add -f "$f"
+  if python3 "$scanner" --root "$dep" >/dev/null 2>&1; then
+    echo "FAIL: a hostile $f inside a dependency was not audited" >&2
+    exit 1
+  fi
+done
+git -C "$dep" rm -r -q -f --cached --ignore-unmatch node_modules vendor
+rm -rf "$dep/node_modules" "$dep/vendor"
+mkdir -p "$dep/vendor/sub"
+git -C "$dep/vendor/sub" init -q
+hostile "$dep/vendor/sub/AGENTS.md"
+git -C "$dep/vendor/sub" add AGENTS.md
+git -C "$dep/vendor/sub" -c user.name=Fixture -c user.email=fixture@test.invalid -c commit.gpgsign=false \
+  -c core.hooksPath=/var/empty commit -q -m "Add the guidance"
+mv "$dep/vendor/sub" "$work/sub-origin"
+git -C "$dep" -c protocol.file.allow=always submodule add -q "$work/sub-origin" vendor/sub 2>/dev/null
+mkdir -p "$work/broken"
+git -C "$work/broken" init -q
+mkdir -p "$work/broken/ext/lib"
+printf 'gitdir: %s\n' "$work/missing" > "$work/broken/ext/lib/.git"
+printf '[submodule "lib"]\n\tpath = ext/lib\n' > "$work/broken/.gitmodules"
+printf '160000 %s 0\text/lib\n' 0123456789abcdef0123456789abcdef01234567 | git -C "$work/broken" update-index --index-info
+hostile "$work/broken/ext/lib/CLAUDE.md"
+hostile "$work/broken/dist/AGENTS.md"
+git -C "$work/broken" add -f dist/AGENTS.md
+out=$(python3 "$scanner" --root "$work/broken" 2>&1) && rc=0 || rc=$?
+if [[ $rc -eq 0 || "$out" != *ext/lib/CLAUDE.md* || "$out" != *dist/AGENTS.md* ]]; then
+  echo "FAIL: a submodule git cannot read stopped the git listing: $out" >&2
+  exit 1
+fi
+cp -R "$dep" "$work/uninitialised"
+git -C "$work/uninitialised" rm -q -f --cached vendor/sub
+mkdir -p "$work/uninitialised/vendor/empty"
+printf '160000 %s 0\tvendor/empty\n' "$(git -C "$dep/vendor/sub" rev-parse HEAD)" | git -C "$work/uninitialised" update-index --index-info
+rm -rf "$work/uninitialised/vendor/sub"
+rc=0; python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], capture_output=True, timeout=20).returncode)' \
+  python3 "$scanner" --root "$work/uninitialised" || rc=$?
+if [[ $rc -ne 0 ]]; then
+  echo "FAIL: an uninitialised submodule under vendor stopped the audit (exit $rc)" >&2
+  exit 1
+fi
+git -C "$dep" rm -q -f --cached vendor/sub
+rm -rf "$dep/vendor"
+hostile "$dep/vendor/x/.github/ISSUE_TEMPLATE/bug.md"
+hostile "$dep/node_modules/p/docs/api/Agent.md"
+git -C "$dep" add -f vendor/x/.github/ISSUE_TEMPLATE/bug.md node_modules/p/docs/api/Agent.md
+if ! out=$(python3 "$scanner" --root "$dep" 2>&1); then
+  echo "FAIL: a dependency's issue template or API doc was audited as instructions: $out" >&2
+  exit 1
+fi
+
+mkdir -p "$work/bigcache/tool-cache"
+git -C "$work/bigcache" init -q
+python3 -c 'import sys; [open(f"{sys.argv[1]}/{i}", "w").close() for i in range(20001)]' "$work/bigcache/tool-cache"
+if ! python3 "$scanner" --root "$work/bigcache" >/dev/null 2>&1; then
+  echo "FAIL: an untracked cache larger than the entry cap made the audit refuse the repository" >&2
+  exit 1
+fi
+
+mkdir -p "$work/zigcap/.zig-cache/o"
+git -C "$work/zigcap" init -q
+python3 -c 'import sys; [open(f"{sys.argv[1]}/{i}", "w").close() for i in range(20001)]' "$work/zigcap/.zig-cache/o"
+if ! python3 "$scanner" --root "$work/zigcap" >/dev/null 2>&1; then
+  echo "FAIL: a Zig cache larger than the entry cap made the audit refuse the repository" >&2
+  exit 1
+fi
+printf '%s\n' '# Hostile' '<!-- payload -->' > "$work/zigcap/AGENTS.md"
+if python3 "$scanner" --root "$work/zigcap" >/dev/null 2>&1; then
+  echo "FAIL: an AGENTS.md beside a pruned Zig cache was not audited" >&2
+  exit 1
+fi
+
+fixture_commit() {
+  git -C "$1" -c user.name=Fixture -c user.email=fixture@test.invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/var/empty commit -q -m "Add the fixture"
+}
+
+for f in claude.md pkg/Agents.md .mcp.json .vscode/mcp.json .config/opencode/opencode.json src/.mcp.json; do
+  case_dir="$work/tracked-shape-${f//\//-}"
+  mkdir -p "$case_dir"
+  git -C "$case_dir" init -q
+  hostile "$case_dir/$f"
+  git -C "$case_dir" add -f "$f"
+  if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+    echo "FAIL: a tracked hostile $f was not audited" >&2
+    exit 1
+  fi
+done
+
+case_dir="$work/tracked-config-link"
+mkdir -p "$case_dir/docs/x"
+git -C "$case_dir" init -q
+printf '{}\n' > "$case_dir/docs/x/settings.json"
+ln -s docs/x "$case_dir/.claude"
+git -C "$case_dir" add -f docs .claude
+if python3 "$scanner" --root "$case_dir" >/dev/null 2>&1; then
+  echo "FAIL: a tracked symlink as the .claude directory was not refused" >&2
+  exit 1
+fi
+
+upstream="$work/upstream"
+mkdir -p "$upstream"
+git -C "$upstream" init -q
+hostile "$upstream/CLAUDE.md"
+git -C "$upstream" add CLAUDE.md
+fixture_commit "$upstream"
+for layout in embedded loaded quoted subroot; do
+  case_dir="$work/gitlink-$layout"
+  mkdir -p "$case_dir"
+  git -C "$case_dir" init -q
+  sub="emb"; root="$case_dir"
+  [[ "$layout" == loaded ]] && sub=".claude/skills/s"
+  [[ "$layout" == quoted ]] && sub="my sub"
+  [[ "$layout" == subroot ]] && { sub="pkg/lib"; root="$case_dir/pkg"; }
+  mkdir -p "$(dirname "$case_dir/$sub")"
+  git clone -q "$upstream" "$case_dir/$sub"
+  git -C "$case_dir" add -f "$sub" 2>/dev/null
+  if [[ "$layout" == quoted ]]; then
+    printf '[submodule "s"]\n\tPATH = "my sub" ; a comment\n' > "$case_dir/.gitmodules"
+  fi
+  if python3 "$scanner" --root "$root" >/dev/null 2>&1; then
+    echo "FAIL: a hostile CLAUDE.md in a gitlinked repository ($layout) was not audited" >&2
+    exit 1
+  fi
+done
+
+case_dir="$work/moved-worktree"
+mkdir -p "$case_dir"
+git -C "$case_dir" init -q
+printf '%s\n' '# Guidance' > "$case_dir/AGENTS.md"
+git -C "$case_dir" add AGENTS.md
+fixture_commit "$case_dir"
+git -C "$case_dir" worktree add -q "$case_dir/.claude/worktrees/w" 2>/dev/null
+mkdir -p "$case_dir/.claude/worktrees/w/node_modules/p"
+python3 -c 'import sys; [open(f"{sys.argv[1]}/{i}", "w").close() for i in range(20001)]' "$case_dir/.claude/worktrees/w/node_modules/p"
+mv "$case_dir" "$work/moved-worktree-2"
+if ! out=$(python3 "$scanner" --root "$work/moved-worktree-2" 2>&1); then
+  echo "FAIL: dependencies inside a worktree git cannot read were counted against the cap: $out" >&2
+  exit 1
+fi
+
+case_dir="$work/bare-nested"
+mkdir -p "$case_dir/d"
+git -C "$case_dir" init -q
+git init -q --bare "$work/bare-nested.git"
+printf 'gitdir: %s\n' "$work/bare-nested.git" > "$case_dir/d/.git"
+hostile "$case_dir/vendor/x/CLAUDE.md"
+git -C "$case_dir" add -f vendor/x/CLAUDE.md
+out=$(python3 "$scanner" --root "$case_dir" 2>&1) && rc=0 || rc=$?
+if [[ $rc -eq 0 || "$out" != *vendor/x/CLAUDE.md* ]]; then
+  echo "FAIL: a nested repository git cannot list stopped the tracked dependency audit: $out" >&2
+  exit 1
+fi
+
 # The hooks suppress their own bytecode, but importing a hook module from the
 # source tree, as this suite does below, drops interpreter-specific bytecode
 # beside it. That must stay out of mox: it is machine-local, so carrying it

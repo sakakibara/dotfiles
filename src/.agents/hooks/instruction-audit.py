@@ -21,8 +21,10 @@ INSTRUCTION_NAMES = {
 }
 OPAQUE_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{96,}={0,2}(?![A-Za-z0-9+/=])|(?<![0-9A-Fa-f])[0-9A-Fa-f]{128,}(?![0-9A-Fa-f])")
 HIDDEN_RE = re.compile(r"<!--|<details\b|display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
-PRUNED_DIRS = {".git", ".cache", ".next", ".venv", "build", "dist", "node_modules", "target", "vendor"}
+PRUNED_DIRS = {".build", ".cache", ".git", ".next", ".pnpm-store", ".turbo", ".venv", ".zig-cache", "build", "dist",
+               "node_modules", "target", "vendor", "zig-cache", "zig-out", "zig-pkg"}
 AGENT_CONFIG_DIRS = {".claude", ".codex", ".cursor", ".windsurf"}
+LOADED_DIRS = AGENT_CONFIG_DIRS | {".agents", ".github"}
 INSTRUCTION_NAMES_UPPER = {n.upper() for n in INSTRUCTION_NAMES}
 
 
@@ -101,42 +103,127 @@ def mirrored_agent_config(rel):
     return len(parts) > 1 and parts[0] == "src" and instruction_path(Path(*parts[1:]))
 
 
+def pruned(parts):
+    for part in parts:
+        if part == ".git":
+            return True
+        if part in LOADED_DIRS:
+            return False
+        if part in PRUNED_DIRS:
+            return True
+    return False
+
+
+def dependency_instruction(parts):
+    return parts[-1] in INSTRUCTION_NAMES or any(
+        part in LOADED_DIRS and instruction_path(Path(*parts[i:])) for i, part in enumerate(parts))
+
+
+def pruned_walk(top):
+    local = {os.fspath(top): ()}
+    for current, dirs, files in os.walk(top, followlinks=False):
+        here = local.pop(current, ())
+        kept = []
+        for name in dirs:
+            parts = here + (name,)
+            if pruned(parts):
+                continue
+            path = os.path.join(current, name)
+            local[path] = () if os.path.lexists(os.path.join(path, ".git")) else parts
+            kept.append(name)
+        dirs[:] = kept
+        yield current, dirs, files
+
+
 class ListingTruncated(Exception):
     """The working tree holds more entries than the audit will read. Refusing
     is the only honest outcome: a partial audit that passes certifies nothing."""
 
 
 def tracked_paths(root):
-    """Every path in the working tree under root, or None when root is not
-    inside a repository. git lists the tree with the build directories
-    excluded before a byte of them is read, which is what keeps a large
-    checkout under the entry cap; untracked and ignored files are included
-    on purpose, since a hostile instruction file an agent just wrote is
-    untracked at that moment and one that is gitignored never becomes
-    tracked at all."""
+    """Every instruction path in the working tree under root, or None when
+    root is not inside a repository. Tracked files are listed wherever they
+    sit, submodules included; untracked ones skip the build and dependency
+    directories before a byte of them is read. Untracked and ignored files
+    are included on purpose, since a hostile instruction file an agent just
+    wrote is untracked at that moment and one that is gitignored never
+    becomes tracked at all."""
     import subprocess
-    pathspec = ["."] + [f":(exclude,glob)**/{d}/**" for d in sorted(PRUNED_DIRS)]
+    from concurrent.futures import ThreadPoolExecutor
+    prune = [f":(exclude,glob)**/{d}/**" for d in sorted(PRUNED_DIRS)]
+    loaded = [f":(literal){d}/" for d in sorted(LOADED_DIRS)]
 
-    def listing(at):
+    def ls(at, *args):
         out = subprocess.run(
-            ["git", "-C", os.fspath(at), "ls-files", "-z", "--cached", "--others", "--", *pathspec],
+            ["git", "-C", os.fspath(at), "-c", "core.fsmonitor=false", "ls-files", "-z", *args],
             capture_output=True, timeout=10, check=True).stdout
         return [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
 
+    def walked(at, prefix):
+        files, entries = [], 0
+        for current, dirs, names in pruned_walk(at):
+            base = os.path.relpath(current, at)
+            base = "" if base == "." else base + "/"
+            entries += len(dirs) + len(names)
+            if entries > MAX_ENTRIES:
+                raise ListingTruncated(entries)
+            files += [base + n for n in names]
+        return prefix, files, []
+
+    def listing(job):
+        at, prefix = job
+        try:
+            staged = ls(at, "--stage", "--", ".")
+            untracked = ls(at, "--others", "--", ".", *prune)
+            if not prefix:
+                untracked += ls(at, "--others", "--", *loaded)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if not prefix:
+                raise
+            return walked(at, prefix)
+        files, repos = [], []
+        for entry in staged:
+            meta, _, path = entry.partition("\t")
+            (repos if meta.startswith("160000 ") else files).append(path)
+        for path in untracked:
+            (repos if path.endswith("/") else files).append(path.rstrip("/"))
+        return prefix, files, repos
+
+    def wanted(full):
+        name = full.rsplit("/", 1)[-1]
+        if name.upper() not in INSTRUCTION_NAMES_UPPER and not full.startswith(".") and "/." not in full:
+            return False
+        rel = Path(full)
+        if pruned(rel.parts):
+            return dependency_instruction(rel.parts)
+        return instruction_path(rel) or mirrored_agent_config(rel) \
+            or under_agent_config(rel) and (root / rel).is_symlink()
+
     try:
-        pending = [(root, "")]
-        found = []
-        while pending:
-            at, prefix = pending.pop()
-            for rel in listing(at):
-                full = prefix + rel
-                path = root / full
-                if rel.endswith("/") or (not path.is_symlink() and path.joinpath(".git").exists()):
-                    pending.append((path, full.rstrip("/") + "/"))
-                    continue
-                found.append(full)
-                if len(found) > MAX_ENTRIES:
-                    raise ListingTruncated(len(found))
+        level, visited, found = [(root, "")], set(), {}
+        with ThreadPoolExecutor(8) as pool:
+            while level:
+                batch = []
+                for at, prefix in level:
+                    real = os.path.realpath(at)
+                    if real not in visited:
+                        visited.add(real)
+                        batch.append((at, prefix))
+                level = []
+                for prefix, files, repos in pool.map(listing, batch):
+                    for rel in repos:
+                        full = prefix + rel
+                        path = root / full
+                        if pruned(full.split("/")) or path.is_symlink() or not path.joinpath(".git").exists():
+                            continue
+                        level.append((path, full + "/"))
+                    for rel in files:
+                        full = prefix + rel
+                        if full in found or not wanted(full):
+                            continue
+                        found[full] = None
+                        if len(found) > MAX_ENTRIES:
+                            raise ListingTruncated(len(found))
     except ListingTruncated:
         raise
     except Exception:
@@ -145,25 +232,25 @@ def tracked_paths(root):
 
 
 def discover(root):
-    found = []
+    found, dependency = [], set()
     tracked = tracked_paths(root)
     if tracked is not None:
         for rel in tracked:
             path = root / rel
-            if any(part in PRUNED_DIRS for part in rel.parts):
-                continue
             if not path.exists() and not path.is_symlink():
+                continue
+            if pruned(rel.parts):
+                dependency.add(rel)
                 continue
             if instruction_path(rel) or mirrored_agent_config(rel):
                 found.append(rel)
             elif path.is_symlink() and under_agent_config(rel):
                 found.append(rel)
-        return sorted(set(found), key=lambda item: item.as_posix())
+        return sorted(set(found), key=lambda item: item.as_posix()), dependency
 
     entries = 0
-    for current, dirs, files in os.walk(root, followlinks=False):
+    for current, dirs, files in pruned_walk(root):
         base = Path(current)
-        dirs[:] = [name for name in dirs if name not in PRUNED_DIRS]
         entries += len(files) + len(dirs)
         if entries > MAX_ENTRIES:
             raise ListingTruncated(entries)
@@ -180,7 +267,7 @@ def discover(root):
                 rel = path.relative_to(root)
                 if instruction_path(rel) or mirrored_agent_config(rel):
                     found.append(rel)
-    return sorted(set(found), key=lambda item: item.as_posix())
+    return sorted(set(found), key=lambda item: item.as_posix()), set()
 
 
 def linked_kept_dir(path, kept):
@@ -264,7 +351,7 @@ def main():
     warnings = []
     kept = Path(args.kept_root).resolve() if args.kept_root else holt_kept_root()
     try:
-        discovered = discover(root)
+        discovered, dependency = discover(root)
     except ListingTruncated as exc:
         print(f"ERROR: working tree has {exc.args[0]} entries, more than the {MAX_ENTRIES} this audit reads; add its build directories to the pruned set or audit a subdirectory", file=sys.stderr)
         return 1
@@ -274,7 +361,8 @@ def main():
             discovered.extend(kept_dir_entries(root, rel, errors))
         elif (root / rel).is_symlink() and (root / rel).is_dir() and under_agent_config(rel):
             errors.append(f"{display_path(rel)}: symlinked agent configuration directory")
-    files = set(discovered)
+    files = set(discovered) | dependency
+    listed = set(discovered)
 
     if args.policy:
         try:
@@ -340,7 +428,7 @@ def main():
             continue
         if path.is_dir():
             continue
-        inspect_file(path, rel, root, kept, rel in set(discovered) or allowed is not None and rel in allowed or mirrored_agent_config(rel), errors, warnings)
+        inspect_file(path, rel, root, kept, rel in listed or rel in dependency or allowed is not None and rel in allowed or mirrored_agent_config(rel), errors, warnings)
 
     for message in warnings:
         print(f"WARNING: {message}")
