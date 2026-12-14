@@ -381,12 +381,13 @@ change three; rgit -C "$enf" commit -q -m "Extend the file again"
 change four; rgit -C "$enf" commit -q -m "Extend the file once more"
 GIT_SEQUENCE_EDITOR="$work/squash-second" GIT_EDITOR=true \
   commits made "an interactive squash that keeps the combined messages" rebase -q -i HEAD~2
+base=$(rgit -C "$enf" symbolic-ref --short HEAD)
 rgit -C "$enf" switch -q -c labelled
 change labelled; COMMIT_RULES=off rgit -C "$enf" commit -q -m "Land phase-8 of the rewrite"
 rgit -C "$enf" switch -q -
 change upstream; rgit -C "$enf" commit -q -m "Change the upstream line"
 rgit -C "$enf" switch -q labelled
-rgit -C "$enf" rebase -q main >/dev/null 2>&1 || true
+rgit -C "$enf" rebase -q "$base" >/dev/null 2>&1 || true
 [[ -e "$enf/.git/REBASE_HEAD" ]] || { echo "FAIL: the rebase fixture did not stop" >&2; fails=$((fails + 1)); }
 change resolved
 GIT_EDITOR=true commits made "rebase --continue on a replayed labelled commit" rebase --continue
@@ -394,7 +395,7 @@ rgit -C "$enf" switch -q -c applied HEAD~1
 change applied side; rgit -C "$enf" commit -q -m "Add the side file"
 rgit -C "$enf" switch -q labelled
 commits made "an apply-backend rebase replaying a labelled commit" rebase -q --apply applied
-rgit -C "$enf" switch -q main
+rgit -C "$enf" switch -q "$base"
 change diverged; rgit -C "$enf" commit -q -m "Change the main line again"
 rgit -C "$enf" cherry-pick labelled >/dev/null 2>&1 || true
 [[ -e "$enf/.git/CHERRY_PICK_HEAD" ]] || { echo "FAIL: the cherry-pick fixture did not stop" >&2; fails=$((fails + 1)); }
@@ -402,11 +403,11 @@ change resolved
 GIT_EDITOR=true commits made "cherry-pick --continue on a labelled commit" cherry-pick --continue
 rgit -C "$enf" switch -q -c parser HEAD~1
 change parser parser; rgit -C "$enf" commit -q -m "Add the parser"
-rgit -C "$enf" switch -q main
+rgit -C "$enf" switch -q "$base"
 commits made "a merge subject with the shortlog merge.log adds" -c merge.log=true merge -q --no-ff -m "Merge the parser work" parser
 rgit -C "$enf" switch -q -c notes HEAD~1
 change notes notes; rgit -C "$enf" commit -q -m "Add the notes"
-rgit -C "$enf" switch -q main
+rgit -C "$enf" switch -q "$base"
 commits refused "a hand-written shortlog-shaped paragraph in a merge body" merge -q --no-ff --no-log -m "Merge the notes work" -m $'* Follow-up:\n  finish phase-9 of the rewrite' notes
 rgit -C "$enf" merge --abort 2>/dev/null || true
 change edited; GIT_EDITOR=true commits refused "an unchanged editor under --no-verify" commit -q --no-verify -e -m "Land phase-10 of the rewrite"
