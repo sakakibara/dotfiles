@@ -1,0 +1,535 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["hidapi==0.16.0"]
+# ///
+"""vial-sync - keep a Vial keyboard in sync with a Vial layout file (.vil).
+
+  vial-sync dump  [FILE]   save the keyboard's configuration to FILE
+  vial-sync apply [FILE]   write FILE to the keyboard, then read it back to verify
+
+FILE defaults to $XDG_CONFIG_HOME/vial/<USB product name>.vil. Files use the
+same format and keycode names as Vial's "Save current layout", and Vial's
+"Load saved layout" reads the files this tool writes.
+"""
+
+import json
+import lzma
+import os
+import struct
+import sys
+from pathlib import Path
+
+import hid
+
+MSG_LEN = 32
+CHUNK = 28
+VIAL = 0xFE
+
+# Byte widths of the QMK settings Vial knows, by setting id.
+SETTING_WIDTH = {1: 1, 2: 2, 3: 1, 4: 2, 5: 1, 6: 2, 7: 2, 8: 1, 9: 2, 10: 2, 11: 2, 12: 2, 13: 2,
+                 14: 2, 15: 2, 16: 2, 17: 2, 18: 2, 19: 2, 20: 1, 21: 4, 22: 1, 23: 1, 24: 1, 25: 2,
+                 26: 1, 27: 2}
+
+
+# Keycode names, matching the names Vial writes for protocol 6 keyboards
+
+def _basic():
+    n = {0x00: "KC_NO", 0x01: "KC_TRNS"}
+    for i in range(26):
+        n[0x04 + i] = "KC_" + chr(ord("A") + i)
+    for i in range(9):
+        n[0x1E + i] = f"KC_{i + 1}"
+        n[0x59 + i] = f"KC_KP_{i + 1}"
+    n[0x27], n[0x62] = "KC_0", "KC_KP_0"
+    for i in range(12):
+        n[0x3A + i] = f"KC_F{i + 1}"
+        n[0x68 + i] = f"KC_F{i + 13}"
+    for i in range(5):
+        n[0xD1 + i] = f"KC_BTN{i + 1}"
+    n.update({
+        0x28: "KC_ENTER", 0x29: "KC_ESCAPE", 0x2A: "KC_BSPACE", 0x2B: "KC_TAB", 0x2C: "KC_SPACE",
+        0x2D: "KC_MINUS", 0x2E: "KC_EQUAL", 0x2F: "KC_LBRACKET", 0x30: "KC_RBRACKET",
+        0x31: "KC_BSLASH", 0x32: "KC_NONUS_HASH", 0x33: "KC_SCOLON", 0x34: "KC_QUOTE",
+        0x35: "KC_GRAVE", 0x36: "KC_COMMA", 0x37: "KC_DOT", 0x38: "KC_SLASH", 0x39: "KC_CAPSLOCK",
+        0x46: "KC_PSCREEN", 0x47: "KC_SCROLLLOCK", 0x48: "KC_PAUSE", 0x49: "KC_INSERT",
+        0x4A: "KC_HOME", 0x4B: "KC_PGUP", 0x4C: "KC_DELETE", 0x4D: "KC_END", 0x4E: "KC_PGDOWN",
+        0x4F: "KC_RIGHT", 0x50: "KC_LEFT", 0x51: "KC_DOWN", 0x52: "KC_UP", 0x53: "KC_NUMLOCK",
+        0x54: "KC_KP_SLASH", 0x55: "KC_KP_ASTERISK", 0x56: "KC_KP_MINUS", 0x57: "KC_KP_PLUS",
+        0x58: "KC_KP_ENTER", 0x63: "KC_KP_DOT", 0x64: "KC_NONUS_BSLASH", 0x65: "KC_APPLICATION",
+        0x67: "KC_KP_EQUAL", 0x74: "KC_EXEC", 0x75: "KC_HELP", 0x77: "KC_SLCT", 0x78: "KC_STOP",
+        0x79: "KC_AGIN", 0x7A: "KC_UNDO", 0x7B: "KC_CUT", 0x7C: "KC_COPY", 0x7D: "KC_PSTE",
+        0x7E: "KC_FIND", 0x80: "KC__VOLUP", 0x81: "KC__VOLDOWN", 0x82: "KC_LCAP", 0x83: "KC_LNUM",
+        0x84: "KC_LSCR", 0x85: "KC_KP_COMMA", 0x87: "KC_RO", 0x88: "KC_KANA", 0x89: "KC_JYEN",
+        0x8A: "KC_HENK", 0x8B: "KC_MHEN", 0x90: "KC_LANG1", 0x91: "KC_LANG2", 0xA5: "KC_PWR",
+        0xA6: "KC_SLEP", 0xA7: "KC_WAKE", 0xA8: "KC_MUTE", 0xA9: "KC_VOLU", 0xAA: "KC_VOLD",
+        0xAB: "KC_MNXT", 0xAC: "KC_MPRV", 0xAD: "KC_MSTP", 0xAE: "KC_MPLY", 0xAF: "KC_MSEL",
+        0xB0: "KC_EJCT", 0xB1: "KC_MAIL", 0xB2: "KC_CALC", 0xB3: "KC_MYCM", 0xB4: "KC_WSCH",
+        0xB5: "KC_WHOM", 0xB6: "KC_WBAK", 0xB7: "KC_WFWD", 0xB8: "KC_WSTP", 0xB9: "KC_WREF",
+        0xBA: "KC_WFAV", 0xBB: "KC_MFFD", 0xBC: "KC_MRWD", 0xBD: "KC_BRIU", 0xBE: "KC_BRID",
+        0xCD: "KC_MS_U", 0xCE: "KC_MS_D", 0xCF: "KC_MS_L", 0xD0: "KC_MS_R", 0xD9: "KC_WH_U",
+        0xDA: "KC_WH_D", 0xDB: "KC_WH_L", 0xDC: "KC_WH_R", 0xDD: "KC_ACL0", 0xDE: "KC_ACL1",
+        0xDF: "KC_ACL2", 0xE0: "KC_LCTRL", 0xE1: "KC_LSHIFT", 0xE2: "KC_LALT", 0xE3: "KC_LGUI",
+        0xE4: "KC_RCTRL", 0xE5: "KC_RSHIFT", 0xE6: "KC_RALT", 0xE7: "KC_RGUI",
+    })
+    return n
+
+
+BASIC = _basic()
+
+MOD_WRAP = {0x01: "LCTL", 0x02: "LSFT", 0x03: "C_S", 0x04: "LALT", 0x05: "LCA", 0x06: "LSA",
+            0x07: "MEH", 0x08: "LGUI", 0x09: "LCG", 0x0A: "SGUI", 0x0C: "LAG", 0x0D: "LCAG",
+            0x0F: "HYPR", 0x11: "RCTL", 0x12: "RSFT", 0x14: "RALT", 0x18: "RGUI", 0x19: "RCG"}
+MOD_TAP = {0x21: "LCTL_T", 0x22: "LSFT_T", 0x23: "C_S_T", 0x24: "LALT_T", 0x25: "LCA_T",
+           0x26: "LSA_T", 0x27: "MEH_T", 0x28: "LGUI_T", 0x29: "LCG_T", 0x2A: "SGUI_T",
+           0x2C: "LAG_T", 0x2D: "LCAG_T", 0x2F: "ALL_T", 0x31: "RCTL_T", 0x32: "RSFT_T",
+           0x34: "RALT_T", 0x38: "RGUI_T", 0x39: "RCG_T", 0x3D: "RCAG_T"}
+LAYER_OPS = {0x5200: "TO", 0x5220: "MO", 0x5240: "DF", 0x5260: "TG", 0x5280: "OSL", 0x52C0: "TT",
+             0x52E0: "PDF"}
+
+QUANTUM = {
+    0x7000: "MAGIC_SWAP_CONTROL_CAPSLOCK", 0x7001: "MAGIC_UNSWAP_CONTROL_CAPSLOCK",
+    0x7003: "MAGIC_UNCAPSLOCK_TO_CONTROL", 0x7004: "MAGIC_CAPSLOCK_TO_CONTROL",
+    0x7005: "MAGIC_SWAP_LALT_LGUI", 0x7006: "MAGIC_UNSWAP_LALT_LGUI",
+    0x7007: "MAGIC_SWAP_RALT_RGUI", 0x7008: "MAGIC_UNSWAP_RALT_RGUI", 0x7009: "MAGIC_UNNO_GUI",
+    0x700A: "MAGIC_NO_GUI", 0x700B: "MAGIC_TOGGLE_GUI", 0x700C: "MAGIC_SWAP_GRAVE_ESC",
+    0x700D: "MAGIC_UNSWAP_GRAVE_ESC", 0x700E: "MAGIC_SWAP_BACKSLASH_BACKSPACE",
+    0x700F: "MAGIC_UNSWAP_BACKSLASH_BACKSPACE", 0x7011: "MAGIC_HOST_NKRO",
+    0x7012: "MAGIC_UNHOST_NKRO", 0x7013: "MAGIC_TOGGLE_NKRO", 0x7014: "MAGIC_SWAP_ALT_GUI",
+    0x7015: "MAGIC_UNSWAP_ALT_GUI", 0x7016: "MAGIC_TOGGLE_ALT_GUI",
+    0x7017: "MAGIC_SWAP_LCTL_LGUI", 0x7018: "MAGIC_UNSWAP_LCTL_LGUI",
+    0x7019: "MAGIC_SWAP_RCTL_RGUI", 0x701A: "MAGIC_UNSWAP_RCTL_RGUI",
+    0x701B: "MAGIC_SWAP_CTL_GUI", 0x701C: "MAGIC_UNSWAP_CTL_GUI", 0x701D: "MAGIC_TOGGLE_CTL_GUI",
+    0x701E: "MAGIC_EE_HANDS_LEFT", 0x701F: "MAGIC_EE_HANDS_RIGHT",
+    0x7480: "AU_ON", 0x7481: "AU_OFF", 0x7482: "AU_TOG", 0x748A: "CLICKY_TOGGLE",
+    0x748D: "CLICKY_UP", 0x748E: "CLICKY_DOWN", 0x748F: "CLICKY_RESET", 0x7490: "MU_ON",
+    0x7491: "MU_OFF", 0x7492: "MU_TOG", 0x7493: "MU_MOD",
+    0x7800: "BL_ON", 0x7801: "BL_OFF", 0x7802: "BL_TOGG", 0x7803: "BL_DEC", 0x7804: "BL_INC",
+    0x7805: "BL_STEP", 0x7806: "BL_BRTG",
+    0x7820: "RGB_TOG", 0x7821: "RGB_MOD", 0x7822: "RGB_RMOD", 0x7823: "RGB_HUI",
+    0x7824: "RGB_HUD", 0x7825: "RGB_SAI", 0x7826: "RGB_SAD", 0x7827: "RGB_VAI",
+    0x7828: "RGB_VAD", 0x7829: "RGB_SPI", 0x782A: "RGB_SPD", 0x782B: "RGB_M_P",
+    0x782C: "RGB_M_B", 0x782D: "RGB_M_R", 0x782E: "RGB_M_SW", 0x782F: "RGB_M_SN",
+    0x7830: "RGB_M_K", 0x7831: "RGB_M_X", 0x7832: "RGB_M_G", 0x7833: "RGB_M_T",
+    0x7840: "RM_ON", 0x7841: "RM_OFF", 0x7842: "RM_TOGG", 0x7843: "RM_NEXT", 0x7844: "RM_PREV",
+    0x7845: "RM_HUEU", 0x7846: "RM_HUED", 0x7847: "RM_SATU", 0x7848: "RM_SATD",
+    0x7849: "RM_VALU", 0x784A: "RM_VALD", 0x784B: "RM_SPDU", 0x784C: "RM_SPDD",
+    0x7C00: "QK_BOOT", 0x7C01: "QK_REBOOT", 0x7C03: "QK_CLEAR_EEPROM", 0x7C10: "KC_ASDN",
+    0x7C11: "KC_ASUP", 0x7C12: "KC_ASRP", 0x7C13: "KC_ASON", 0x7C14: "KC_ASOFF",
+    0x7C15: "KC_ASTG", 0x7C16: "KC_GESC", 0x7C18: "KC_LCPO", 0x7C19: "KC_RCPC",
+    0x7C1A: "KC_LSPO", 0x7C1B: "KC_RSPC", 0x7C1C: "KC_LAPO", 0x7C1D: "KC_RAPC",
+    0x7C1E: "KC_SFTENT", 0x7C40: "HPT_ON", 0x7C41: "HPT_OFF", 0x7C42: "HPT_TOG",
+    0x7C43: "HPT_RST", 0x7C44: "HPT_FBK", 0x7C45: "HPT_BUZ", 0x7C46: "HPT_MODI",
+    0x7C47: "HPT_MODD", 0x7C48: "HPT_CONT", 0x7C49: "HPT_CONI", 0x7C4A: "HPT_COND",
+    0x7C4B: "HPT_DWLI", 0x7C4C: "HPT_DWLD", 0x7C50: "CMB_ON", 0x7C51: "CMB_OFF",
+    0x7C52: "CMB_TOG", 0x7C53: "DYN_REC_START1", 0x7C54: "DYN_REC_START2",
+    0x7C55: "DYN_REC_STOP", 0x7C56: "DYN_MACRO_PLAY1", 0x7C57: "DYN_MACRO_PLAY2",
+    0x7C73: "QK_CAPS_WORD_TOGGLE", 0x7C77: "FN_MO13", 0x7C78: "FN_MO23",
+    0x7C79: "QK_REPEAT_KEY", 0x7C7A: "QK_ALT_REPEAT_KEY", 0x7C7B: "QK_LAYER_LOCK",
+}
+# Keycodes that Vial only writes after unlocking the keyboard.
+NEEDS_UNLOCK = {0x7C00}
+
+
+def _osm_name(mods):
+    side = "R" if mods & 0x10 else "L"
+    bits = mods & 0x0F
+    if side == "L" and bits == 0x07:
+        return "OSM(MOD_MEH)"
+    if side == "L" and bits == 0x0F:
+        return "OSM(MOD_HYPR)"
+    parts = [f"MOD_{side}{m}" for b, m in ((1, "CTL"), (2, "SFT"), (4, "ALT"), (8, "GUI")) if bits & b]
+    return "OSM(" + "|".join(parts) + ")"
+
+
+class Names:
+    """Keycode <-> name, for a keyboard's layer, macro and custom keycode counts."""
+
+    def __init__(self, layers, macros, users):
+        self.layers, self.macros, self.users = layers, macros, users
+        self.to_name = [self._name(c) for c in range(0x10000)]
+        self.to_code = {n: c for c, n in enumerate(self.to_name) if not n.startswith("0x")}
+
+    def _name(self, c):
+        hi, lo = c >> 8, c & 0xFF
+        if c <= 0xFF:
+            return BASIC.get(c, hex(c))
+        if lo in BASIC:
+            if hi in MOD_WRAP:
+                return f"{MOD_WRAP[hi]}({BASIC[lo]})"
+            if hi in MOD_TAP:
+                return f"{MOD_TAP[hi]}({BASIC[lo]})"
+            if 0x40 <= hi <= 0x4F and hi - 0x40 < self.layers:
+                return f"LT{hi - 0x40}({BASIC[lo]})"
+        base, n = c & 0xFFE0, c & 0x1F
+        if base in LAYER_OPS and n < self.layers:
+            return f"{LAYER_OPS[base]}({n})"
+        if base == 0x52A0 and n not in (0, 0x10):
+            return _osm_name(n)
+        if hi == 0x57:
+            return f"TD({lo})"
+        if hi == 0x77 and lo < self.macros:
+            return f"M{lo}"
+        if hi == 0x7E and lo < self.users:
+            return f"USER{lo:02d}"
+        return QUANTUM.get(c, hex(c))
+
+    def name(self, code):
+        return self.to_name[code]
+
+    def code(self, value):
+        if isinstance(value, int):
+            return value
+        if value.startswith("0x"):
+            return int(value, 16)
+        if value not in self.to_code:
+            sys.exit(f"vial-sync: unknown keycode name {value!r}")
+        return self.to_code[value]
+
+
+# Vial's macro encoding (protocol 2 and later)
+
+def macro_decode(data, names):
+    seq = []
+    i = 0
+    while i < len(data):
+        if data[i] == 1:
+            if i + 1 >= len(data):
+                break
+            act = data[i + 1]
+            if act in (1, 2, 3, 5, 6, 7):
+                if act <= 3:
+                    if i + 2 >= len(data):
+                        break
+                    kc, step = data[i + 2], 3
+                else:
+                    if i + 3 >= len(data):
+                        break
+                    kc = struct.unpack("<H", data[i + 2:i + 4])[0]
+                    if kc > 0xFF00:
+                        kc = (kc & 0xFF) << 8
+                    act, step = act - 4, 4
+                if seq and isinstance(seq[-1], list) and seq[-1][0] == act:
+                    seq[-1][1].append(kc)
+                else:
+                    seq.append([act, [kc]])
+                i += step
+            elif act == 4:
+                if i + 3 >= len(data):
+                    break
+                seq.append([4, (data[i + 2] - 1) + (data[i + 3] - 1) * 255])
+                i += 4
+            else:
+                i += 2
+        else:
+            if seq and isinstance(seq[-1], str):
+                seq[-1] += chr(data[i])
+            else:
+                seq.append(chr(data[i]))
+            i += 1
+    out = []
+    for s in seq:
+        if isinstance(s, str):
+            out.append(["text", s])
+        elif s[0] == 4:
+            out.append(["delay", s[1]])
+        else:
+            out.append([{1: "tap", 2: "down", 3: "up"}[s[0]]] + [names.name(k) for k in s[1]])
+    return out
+
+
+def macro_encode(actions, names):
+    out = b""
+    for act in actions:
+        tag = act[0]
+        if tag == "text":
+            out += act[1].encode("utf-8")
+        elif tag == "delay":
+            d = act[1]
+            out += struct.pack("BBBB", 1, 4, (d % 255) + 1, (d // 255) + 1)
+        elif tag in ("tap", "down", "up"):
+            prefix = {"tap": 1, "down": 2, "up": 3}[tag]
+            for k in act[1:]:
+                kc = names.code(k)
+                if kc < 256:
+                    out += struct.pack("BBB", 1, prefix, kc)
+                else:
+                    if kc % 256 == 0:
+                        kc = 0xFF00 | (kc >> 8)
+                    out += struct.pack("<BBH", 1, prefix + 4, kc)
+    return out
+
+
+class Keyboard:
+    def __init__(self):
+        devs = [d for d in hid.enumerate() if d["usage_page"] == 0xFF60 and d["usage"] == 0x61]
+        vial = []
+        for d in devs:
+            dev = hid.device()
+            try:
+                dev.open_path(d["path"])
+            except OSError:
+                continue
+            self.dev = dev
+            try:
+                proto = struct.unpack("<I", self.send(struct.pack("BB", VIAL, 0x00), retries=2)[0:4])[0]
+            except RuntimeError:
+                proto = None
+            if proto == 6:
+                vial.append(d)
+            dev.close()
+        if len(vial) != 1:
+            sys.exit(f"vial-sync: expected one connected Vial keyboard (protocol 6), found {len(vial)}")
+        self.product = vial[0]["product_string"] or "keyboard"
+        self.dev = hid.device()
+        self.dev.open_path(vial[0]["path"])
+        self._load_definition()
+
+    def send(self, msg, retries=20):
+        msg = msg + b"\x00" * (MSG_LEN - len(msg))
+        for _ in range(retries):
+            try:
+                if self.dev.write(b"\x00" + msg) != MSG_LEN + 1:
+                    continue
+                data = bytes(self.dev.read(MSG_LEN, timeout_ms=1500))
+            except OSError:
+                continue
+            if data:
+                return data
+        raise RuntimeError(f"no reply from keyboard to command {msg[:3].hex()}")
+
+    def vial(self, fmt, *args):
+        return self.send(struct.pack("<BB" + fmt, VIAL, *args))
+
+    def _load_definition(self):
+        self.via_protocol = struct.unpack(">H", self.send(b"\x01")[1:3])[0]
+        self.vial_protocol, self.uid = struct.unpack("<IQ", self.vial("", 0x00)[0:12])
+        size = struct.unpack("<I", self.vial("", 0x01)[0:4])[0]
+        payload, block = b"", 0
+        while len(payload) < size:
+            payload += self.vial("I", 0x02, block)
+            block += 1
+        self.definition = json.loads(lzma.decompress(payload[:size]))
+        self.rows = self.definition["matrix"]["rows"]
+        self.cols = self.definition["matrix"]["cols"]
+        self.positions, self.encoder_count = set(), 0
+        for row in self.definition["layouts"]["keymap"]:
+            for key in row:
+                if not isinstance(key, str):
+                    continue
+                labels = key.split("\n")
+                if len(labels) > 9 and labels[9] == "e":
+                    self.encoder_count = max(self.encoder_count, int(labels[0].split(",")[0]) + 1)
+                elif "," in labels[0]:
+                    r, c = labels[0].split(",")
+                    self.positions.add((int(r), int(c)))
+        self.layers = self.send(b"\x11")[1]
+        self.macro_count = self.send(b"\x0C")[1]
+        self.macro_memory = struct.unpack(">H", self.send(b"\x0D")[1:3])[0]
+        counts = self.vial("B", 0x0D, 0x00)
+        self.td_count, self.combo_count, self.ko_count, self.ar_count = counts[0:4]
+        self.names = Names(self.layers, self.macro_count,
+                           len(self.definition.get("customKeycodes") or []))
+
+    def _buffer(self, cmd, size):
+        buf = b""
+        for off in range(0, size, CHUNK):
+            n = min(CHUNK, size - off)
+            buf += self.send(struct.pack(">BHB", cmd, off, n))[4:4 + n]
+        return buf
+
+    def _entries(self, op, count, fmt):
+        out = []
+        for i in range(count):
+            data = self.vial("BB", 0x0D, op, i)
+            if data[0] != 0:
+                raise RuntimeError(f"keyboard refused to read entry {i} (op {op})")
+            out.append(list(struct.unpack(fmt, data[1:1 + struct.calcsize(fmt)])))
+        return out
+
+    def _settings(self):
+        ids, cur = set(), 0
+        while cur != 0xFFFF:
+            data = self.vial("H", 0x09, cur)
+            for x in range(0, len(data), 2):
+                q = int.from_bytes(data[x:x + 2], "little")
+                cur = max(cur, q)
+                if q != 0xFFFF:
+                    ids.add(q)
+        out = {}
+        for q in sorted(ids):
+            if q not in SETTING_WIDTH:
+                continue
+            data = self.vial("H", 0x0A, q)
+            if data[0] == 0:
+                out[str(q)] = int.from_bytes(data[1:1 + SETTING_WIDTH[q]], "little")
+        return out
+
+    def read(self):
+        """The keyboard's configuration, as Vial's "Save current layout" writes it."""
+        n = self.names.name
+        km = self._buffer(0x12, self.layers * self.rows * self.cols * 2)
+        layout = []
+        for l in range(self.layers):
+            layer = []
+            for r in range(self.rows):
+                row = []
+                for c in range(self.cols):
+                    if (r, c) in self.positions:
+                        off = ((l * self.rows + r) * self.cols + c) * 2
+                        row.append(n(struct.unpack(">H", km[off:off + 2])[0]))
+                    else:
+                        row.append(-1)
+                layer.append(row)
+            layout.append(layer)
+        encoders = []
+        for l in range(self.layers):
+            layer = []
+            for e in range(self.encoder_count):
+                data = self.vial("BB", 0x03, l, e)
+                cw, ccw = struct.unpack(">HH", data[0:4])
+                layer.append([n(cw), n(ccw)])
+            encoders.append(layer)
+        options = -1
+        if self.definition["layouts"].get("labels"):
+            options = struct.unpack(">I", self.send(struct.pack("BB", 0x02, 0x02))[2:6])[0]
+        macros = []
+        if self.macro_memory:
+            buf = self._buffer(0x0E, self.macro_memory)
+            parts = (buf.split(b"\x00") + [b""] * self.macro_count)[:self.macro_count]
+            macros = [macro_decode(p, self.names) for p in parts]
+        td = [[n(a), n(b), n(c), n(d), t] for a, b, c, d, t in self._entries(0x01, self.td_count, "<HHHHH")]
+        combos = [[n(x) for x in e] for e in self._entries(0x03, self.combo_count, "<HHHHH")]
+        if self.ko_count or self.ar_count:
+            sys.exit("vial-sync: key overrides and alt repeat keys are not supported yet")
+        return {
+            "version": 1, "uid": self.uid, "layout": layout, "encoder_layout": encoders,
+            "layout_options": options, "macro": macros, "vial_protocol": self.vial_protocol,
+            "via_protocol": self.via_protocol, "tap_dance": td, "combo": combos,
+            "key_override": [], "alt_repeat_key": [], "settings": self._settings(),
+        }
+
+    def write(self, want):
+        """Write the parts of WANT that differ from the keyboard; returns the number of writes."""
+        have = self.read()
+        code = self.names.code
+        self._refuse_unwritable(want, have)
+        writes = 0
+        for l, layer in enumerate(want["layout"][:self.layers]):
+            for r, row in enumerate(layer[:self.rows]):
+                for c, value in enumerate(row[:self.cols]):
+                    if (r, c) not in self.positions or value == -1:
+                        continue
+                    kc = code(value)
+                    if kc != code(have["layout"][l][r][c]):
+                        self.send(struct.pack(">BBBBH", 0x05, l, r, c, kc))
+                        writes += 1
+        for l, layer in enumerate(want.get("encoder_layout", [])[:self.layers]):
+            for e, pair in enumerate(layer[:self.encoder_count]):
+                for d in (0, 1):
+                    kc = code(pair[d])
+                    if kc != code(have["encoder_layout"][l][e][d]):
+                        self.send(struct.pack(">BBBBBH", VIAL, 0x04, l, e, d, kc))
+                        writes += 1
+        options = want.get("layout_options", -1)
+        if -1 not in (options, have["layout_options"]) and options != have["layout_options"]:
+            self.send(struct.pack(">BBI", 0x03, 0x02, options))
+            writes += 1
+        for i, entry in enumerate(want.get("tap_dance", [])[:self.td_count]):
+            new = [code(x) for x in entry[:4]] + [entry[4]]
+            if new != [code(x) for x in have["tap_dance"][i][:4]] + [have["tap_dance"][i][4]]:
+                self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x02, i) + struct.pack("<HHHHH", *new))
+                writes += 1
+        for i, entry in enumerate(want.get("combo", [])[:self.combo_count]):
+            new = [code(x) for x in entry]
+            if new != [code(x) for x in have["combo"][i]]:
+                self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x04, i) + struct.pack("<HHHHH", *new))
+                writes += 1
+        for q, value in want.get("settings", {}).items():
+            q = int(q)
+            if q in SETTING_WIDTH and have["settings"].get(str(q)) != value:
+                self.send(struct.pack("<BBH", VIAL, 0x0B, q) + value.to_bytes(SETTING_WIDTH[q], "little"))
+                writes += 1
+        return writes
+
+    def _refuse_unwritable(self, want, have):
+        """Exit before any write if WANT needs something Vial only does after unlocking."""
+        code = self.names.code
+        keys = [v for layer in want["layout"] for row in layer for v in row if v != -1]
+        keys += [x for e in want.get("tap_dance", []) for x in e[:4]]
+        keys += [e[-1] for e in want.get("combo", [])]
+        if any(code(k) in NEEDS_UNLOCK for k in keys):
+            sys.exit("vial-sync: QK_BOOT needs the keyboard unlocked; assign it in Vial")
+        if self.macro_memory:
+            pack = lambda ms: b"\x00".join(macro_encode(m, self.names)
+                                           for m in (ms + [[]] * self.macro_count)[:self.macro_count]) + b"\x00"
+            if "macro" in want and pack(want["macro"]) != pack(have["macro"]):
+                sys.exit("vial-sync: changing macros needs the keyboard unlocked; edit them in Vial")
+        if want.get("key_override") or want.get("alt_repeat_key"):
+            sys.exit("vial-sync: key overrides and alt repeat keys are not supported yet")
+
+
+def canonical(vil, names):
+    """The configuration parts of VIL, keycodes in the name form Vial writes, for comparison."""
+    n = lambda v: v if v == -1 else names.name(names.code(v))
+    out = {"layout_options": vil.get("layout_options", -1),
+           "key_override": vil.get("key_override", []), "alt_repeat_key": vil.get("alt_repeat_key", [])}
+    out["layout"] = [[[n(v) for v in row] for row in layer] for layer in vil["layout"]]
+    out["encoder_layout"] = [[[n(v) for v in p] for p in layer] for layer in vil.get("encoder_layout", [])]
+    out["tap_dance"] = [[n(x) for x in e[:4]] + [e[4]] for e in vil.get("tap_dance", [])]
+    out["combo"] = [[n(x) for x in e] for e in vil.get("combo", [])]
+    out["macro"] = [[[a[0]] + ([n(k) for k in a[1:]] if a[0] in ("tap", "down", "up") else a[1:])
+                     for a in m] for m in vil.get("macro", [])]
+    out["settings"] = {str(k): v for k, v in vil.get("settings", {}).items()}
+    return out
+
+
+def format_vil(vil):
+    """Vial-compatible JSON with one keymap row per line, so diffs show which keys changed."""
+    j = lambda v: json.dumps(v, ensure_ascii=False)
+    lines = ["{"]
+    keys = list(vil)
+    for i, k in enumerate(keys):
+        end = "," if i < len(keys) - 1 else ""
+        v = vil[k]
+        if k == "layout":
+            layers = []
+            for layer in v:
+                layers.append("  [\n" + ",\n".join("   " + j(row) for row in layer) + "\n  ]")
+            lines.append(f' "{k}": [\n' + ",\n".join(layers) + f"\n ]{end}")
+        elif isinstance(v, list) and v and k != "settings":
+            lines.append(f' "{k}": [\n' + ",\n".join("  " + j(x) for x in v) + f"\n ]{end}")
+        else:
+            lines.append(f' "{k}": {j(v)}{end}')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def default_path(kb):
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "vial" / (kb.product.lower().replace(" ", "-") + ".vil")
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("dump", "apply"):
+        sys.exit(__doc__.strip())
+    cmd = sys.argv[1]
+    arg = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else None
+    kb = Keyboard()
+    path = arg or default_path(kb)
+    if cmd == "dump":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(format_vil(kb.read()))
+        print(f"saved {path}", file=sys.stderr)
+    else:
+        want = json.loads(path.read_text())
+        if want.get("vial_protocol", 6) < 6:
+            sys.exit("vial-sync: files from Vial protocol < 6 use other keycode numbers")
+        writes = kb.write(want)
+        if canonical(kb.read(), kb.names) != canonical(want, kb.names):
+            sys.exit("vial-sync: keyboard does not match the file after writing")
+        print(f"applied {path} ({writes} changes, verified)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
