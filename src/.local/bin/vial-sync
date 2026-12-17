@@ -18,6 +18,7 @@ import lzma
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 
 import hid
@@ -27,6 +28,8 @@ CHUNK = 28
 VIAL = 0xFE
 
 # Byte widths of the QMK settings Vial knows, by setting id.
+UNLOCK_SECONDS = 120
+
 SETTING_WIDTH = {1: 1, 2: 2, 3: 1, 4: 2, 5: 1, 6: 2, 7: 2, 8: 1, 9: 2, 10: 2, 11: 2, 12: 2, 13: 2,
                  14: 2, 15: 2, 16: 2, 17: 2, 18: 2, 19: 2, 20: 1, 21: 4, 22: 1, 23: 1, 24: 1, 25: 2,
                  26: 1, 27: 2}
@@ -127,7 +130,7 @@ QUANTUM = {
     0x7C73: "QK_CAPS_WORD_TOGGLE", 0x7C77: "FN_MO13", 0x7C78: "FN_MO23",
     0x7C79: "QK_REPEAT_KEY", 0x7C7A: "QK_ALT_REPEAT_KEY", 0x7C7B: "QK_LAYER_LOCK",
 }
-# Keycodes that Vial only writes after unlocking the keyboard.
+# Keycodes the firmware only accepts while unlocked.
 NEEDS_UNLOCK = {0x7C00}
 
 
@@ -397,6 +400,7 @@ class Keyboard:
         if self.macro_memory:
             buf = self._buffer(0x0E, self.macro_memory)
             parts = (buf.split(b"\x00") + [b""] * self.macro_count)[:self.macro_count]
+            self.macro_raw = b"\x00".join(parts) + b"\x00"
             macros = [macro_decode(p, self.names) for p in parts]
         td = [[n(a), n(b), n(c), n(d), t] for a, b, c, d, t in self._entries(0x01, self.td_count, "<HHHHH")]
         combos = [[n(x) for x in e] for e in self._entries(0x03, self.combo_count, "<HHHHH")]
@@ -413,60 +417,90 @@ class Keyboard:
         """Write the parts of WANT that differ from the keyboard; returns the number of writes."""
         have = self.read()
         code = self.names.code
-        self._refuse_unwritable(want, have)
-        writes = 0
-        for l, layer in enumerate(want["layout"][:self.layers]):
-            for r, row in enumerate(layer[:self.rows]):
-                for c, value in enumerate(row[:self.cols]):
-                    if (r, c) not in self.positions or value == -1:
-                        continue
-                    kc = code(value)
-                    if kc != code(have["layout"][l][r][c]):
-                        self.send(struct.pack(">BBBBH", 0x05, l, r, c, kc))
-                        writes += 1
-        for l, layer in enumerate(want.get("encoder_layout", [])[:self.layers]):
-            for e, pair in enumerate(layer[:self.encoder_count]):
-                for d in (0, 1):
-                    kc = code(pair[d])
-                    if kc != code(have["encoder_layout"][l][e][d]):
-                        self.send(struct.pack(">BBBBBH", VIAL, 0x04, l, e, d, kc))
-                        writes += 1
-        options = want.get("layout_options", -1)
-        if -1 not in (options, have["layout_options"]) and options != have["layout_options"]:
-            self.send(struct.pack(">BBI", 0x03, 0x02, options))
-            writes += 1
-        for i, entry in enumerate(want.get("tap_dance", [])[:self.td_count]):
-            new = [code(x) for x in entry[:4]] + [entry[4]]
-            if new != [code(x) for x in have["tap_dance"][i][:4]] + [have["tap_dance"][i][4]]:
-                self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x02, i) + struct.pack("<HHHHH", *new))
-                writes += 1
-        for i, entry in enumerate(want.get("combo", [])[:self.combo_count]):
-            new = [code(x) for x in entry]
-            if new != [code(x) for x in have["combo"][i]]:
-                self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x04, i) + struct.pack("<HHHHH", *new))
-                writes += 1
-        for q, value in want.get("settings", {}).items():
-            q = int(q)
-            if q in SETTING_WIDTH and have["settings"].get(str(q)) != value:
-                self.send(struct.pack("<BBH", VIAL, 0x0B, q) + value.to_bytes(SETTING_WIDTH[q], "little"))
-                writes += 1
-        return writes
-
-    def _refuse_unwritable(self, want, have):
-        """Exit before any write if WANT needs something Vial only does after unlocking."""
-        code = self.names.code
+        if want.get("key_override") or want.get("alt_repeat_key"):
+            sys.exit("vial-sync: key overrides and alt repeat keys are not supported yet")
+        macro = self._macro_buffer(want.get("macro")) if self.macro_memory else None
+        if macro is not None and len(macro) > self.macro_memory:
+            sys.exit(f"vial-sync: macros need {len(macro)} bytes, keyboard has {self.macro_memory}")
+        macro_changed = macro is not None and "macro" in want and macro != self.macro_raw
         keys = [v for layer in want["layout"] for row in layer for v in row if v != -1]
         keys += [x for e in want.get("tap_dance", []) for x in e[:4]]
         keys += [e[-1] for e in want.get("combo", [])]
-        if any(code(k) in NEEDS_UNLOCK for k in keys):
-            sys.exit("vial-sync: QK_BOOT needs the keyboard unlocked; assign it in Vial")
-        if self.macro_memory:
-            pack = lambda ms: b"\x00".join(macro_encode(m, self.names)
-                                           for m in (ms + [[]] * self.macro_count)[:self.macro_count]) + b"\x00"
-            if "macro" in want and pack(want["macro"]) != pack(have["macro"]):
-                sys.exit("vial-sync: changing macros needs the keyboard unlocked; edit them in Vial")
-        if want.get("key_override") or want.get("alt_repeat_key"):
-            sys.exit("vial-sync: key overrides and alt repeat keys are not supported yet")
+        relock = False
+        if macro_changed or any(code(k) in NEEDS_UNLOCK for k in keys):
+            relock = self._unlock(have["layout"][0])
+        writes = 0
+        try:
+            if macro_changed:
+                for off in range(0, len(macro), CHUNK):
+                    chunk = macro[off:off + CHUNK]
+                    self.send(struct.pack(">BHB", 0x0F, off, len(chunk)) + chunk)
+                writes += 1
+            for l, layer in enumerate(want["layout"][:self.layers]):
+                for r, row in enumerate(layer[:self.rows]):
+                    for c, value in enumerate(row[:self.cols]):
+                        if (r, c) not in self.positions or value == -1:
+                            continue
+                        kc = code(value)
+                        if kc != code(have["layout"][l][r][c]):
+                            self.send(struct.pack(">BBBBH", 0x05, l, r, c, kc))
+                            writes += 1
+            for l, layer in enumerate(want.get("encoder_layout", [])[:self.layers]):
+                for e, pair in enumerate(layer[:self.encoder_count]):
+                    for d in (0, 1):
+                        kc = code(pair[d])
+                        if kc != code(have["encoder_layout"][l][e][d]):
+                            self.send(struct.pack(">BBBBBH", VIAL, 0x04, l, e, d, kc))
+                            writes += 1
+            options = want.get("layout_options", -1)
+            if -1 not in (options, have["layout_options"]) and options != have["layout_options"]:
+                self.send(struct.pack(">BBI", 0x03, 0x02, options))
+                writes += 1
+            for i, entry in enumerate(want.get("tap_dance", [])[:self.td_count]):
+                new = [code(x) for x in entry[:4]] + [entry[4]]
+                if new != [code(x) for x in have["tap_dance"][i][:4]] + [have["tap_dance"][i][4]]:
+                    self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x02, i) + struct.pack("<HHHHH", *new))
+                    writes += 1
+            for i, entry in enumerate(want.get("combo", [])[:self.combo_count]):
+                new = [code(x) for x in entry]
+                if new != [code(x) for x in have["combo"][i]]:
+                    self.send(struct.pack("<BBBB", VIAL, 0x0D, 0x04, i) + struct.pack("<HHHHH", *new))
+                    writes += 1
+            for q, value in want.get("settings", {}).items():
+                q = int(q)
+                if q in SETTING_WIDTH and have["settings"].get(str(q)) != value:
+                    self.send(struct.pack("<BBH", VIAL, 0x0B, q) + value.to_bytes(SETTING_WIDTH[q], "little"))
+                    writes += 1
+        finally:
+            if relock:
+                self.vial("", 0x08)
+                print("keyboard locked again", file=sys.stderr)
+        return writes
+
+    def _macro_buffer(self, macros):
+        macros = ((macros or []) + [[]] * self.macro_count)[:self.macro_count]
+        return b"\x00".join(macro_encode(m, self.names) for m in macros) + b"\x00"
+
+    def _unlock(self, layer0):
+        """Unlock with the user holding the unlock keys; True if it was locked before."""
+        status = self.vial("", 0x05)
+        if status[0] == 1:
+            return False
+        held = [(status[2 + 2 * i], status[3 + 2 * i]) for i in range(15)]
+        held = [(r, c) for r, c in held if r != 255 and c != 255]
+        names = ", ".join(f"{layer0[r][c].replace('KC_', '')} (row {r}, col {c})" for r, c in held)
+        print(f"vial-sync: this change needs the keyboard unlocked.\n"
+              f"Hold these keys until it finishes: {names}", file=sys.stderr)
+        self.vial("", 0x06)
+        deadline = time.monotonic() + UNLOCK_SECONDS
+        while time.monotonic() < deadline:
+            data = self.vial("", 0x07)
+            if data[0] == 1:
+                print("unlocked", file=sys.stderr)
+                return True
+            print(f"\r  {data[2]} ", end="", file=sys.stderr, flush=True)
+            time.sleep(0.2)
+        sys.exit(f"\nvial-sync: not unlocked within {UNLOCK_SECONDS} seconds; nothing was written")
 
 
 def canonical(vil, names):
@@ -482,6 +516,16 @@ def canonical(vil, names):
                      for a in m] for m in vil.get("macro", [])]
     out["settings"] = {str(k): v for k, v in vil.get("settings", {}).items()}
     return out
+
+
+def numeric_keycodes(vil):
+    """True if VIL stores any keycode as a number rather than a name."""
+    values = [v for layer in vil["layout"] for row in layer for v in row if v != -1]
+    values += [v for layer in vil.get("encoder_layout", []) for p in layer for v in p]
+    values += [x for e in vil.get("tap_dance", []) for x in e[:4]]
+    values += [x for e in vil.get("combo", []) for x in e]
+    values += [k for m in vil.get("macro", []) for a in m if a[0] in ("tap", "down", "up") for k in a[1:]]
+    return any(isinstance(v, int) or v.startswith("0x") for v in values)
 
 
 def format_vil(vil):
@@ -523,8 +567,9 @@ def main():
         print(f"saved {path}", file=sys.stderr)
     else:
         want = json.loads(path.read_text())
-        if want.get("vial_protocol", 6) < 6:
-            sys.exit("vial-sync: files from Vial protocol < 6 use other keycode numbers")
+        if want.get("vial_protocol", 6) < 6 and numeric_keycodes(want):
+            sys.exit("vial-sync: this file is from Vial protocol < 6 and has keycodes as numbers, "
+                     "which mean other keys on protocol 6")
         writes = kb.write(want)
         if canonical(kb.read(), kb.names) != canonical(want, kb.names):
             sys.exit("vial-sync: keyboard does not match the file after writing")
