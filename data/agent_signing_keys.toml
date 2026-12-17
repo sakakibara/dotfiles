@@ -1,2 +1,5 @@
 [[agent_signing_keys]]
 key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC8M56qYeqJ2CC6gNQl+KLiUZ2OC8y1b3Cxiy7wJXNOb"
+
+[[agent_signing_keys]]
+key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDet92J/Ab0se5xlSfYXeIzGZT+pg1+yagLT9faKZFqO"

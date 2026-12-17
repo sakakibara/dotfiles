@@ -1,0 +1,8 @@
+[[personal_remotes]]
+url = "https://github.com/sakakibara/**"
+
+[[personal_remotes]]
+url = "git@github.com:sakakibara/**"
+
+[[personal_remotes]]
+url = "ssh://git@github.com/sakakibara/**"

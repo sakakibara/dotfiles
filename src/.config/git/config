@@ -115,12 +115,10 @@
 # personal repos never need a per-repo .git/config. Work stays the unnamed
 # default, keeping the employer org out of this committed file. (Matching is
 # by remote, so add the remote before your first commit in a fresh repo.)
-[includeIf "hasconfig:remote.*.url:https://github.com/sakakibara/**"]
+# mox: for remote in "data/personal_remotes.toml"
+[includeIf "hasconfig:remote.*.url:<remote.url>"]
 	path = ~/.config/git/personal.inc
-[includeIf "hasconfig:remote.*.url:git@github.com:sakakibara/**"]
-	path = ~/.config/git/personal.inc
-[includeIf "hasconfig:remote.*.url:ssh://git@github.com/sakakibara/**"]
-	path = ~/.config/git/personal.inc
+# mox: end
 
 # Additional work/client identities (a different email, name, and/or signing
 # key per GitHub org) are employer-specific, so they live in a local include

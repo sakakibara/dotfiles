@@ -594,8 +594,8 @@ assert config["shell_environment_policy"] == {"set": {
     "GIT_CONFIG_COUNT": "2",
     "GIT_CONFIG_KEY_0": "gpg.ssh.program",
     "GIT_CONFIG_VALUE_0": "ssh-keygen",
-    "GIT_CONFIG_KEY_1": "user.signingkey",
-    "GIT_CONFIG_VALUE_1": "~/.ssh/agent-signing/id_ed25519",
+    "GIT_CONFIG_KEY_1": "include.path",
+    "GIT_CONFIG_VALUE_1": "~/.config/git/agent-signing.inc",
 }}
 assert set(config) == {
     "tui", "sandbox_mode", "approval_policy", "approvals_reviewer",
