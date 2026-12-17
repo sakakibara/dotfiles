@@ -52,6 +52,22 @@ _check_lua_batch() {
   fi
 }
 
+_script_checker() {
+  if head -n 1 "$1" 2>/dev/null | grep -qE '^#!.*(python|uv run)'; then
+    echo python
+  else
+    echo "$_bash_interp"
+  fi
+}
+
+_check_python() {
+  local file="$1"
+  if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read(), sys.argv[1])' "$file" 2>&1; then
+    printf 'FAIL: %s (python)\n' "$file" >&2
+    fails=$((fails + 1))
+  fi
+}
+
 _check_toml() {
   local file="$1"
   if ! python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$file" 2>&1; then

@@ -21,12 +21,13 @@ _check_raw() {
     toml) _check_toml "$file" ;;
     yaml) _check_yaml "$file" ;;
     json) _check_json "$file" ;;
+    python) _check_python "$file" ;;
     *) _check "$kind" "$file" ;;
   esac
 }
 
 # Bash files
-while IFS= read -r -d '' f; do _check_raw "$_bash_interp" "$f"; done < <(
+while IFS= read -r -d '' f; do _check_raw "$(_script_checker "$f")" "$f"; done < <(
   {
     find src/.local/bin -type f -not -name '*.ps1' -not -name '*.cmd' -print0 2>/dev/null
     find etc/bash/lib -type f -name '*.bash' -print0 2>/dev/null

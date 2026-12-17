@@ -120,6 +120,7 @@ _check_composed() {
     toml) _check_toml "$file" ;;
     yaml) _check_yaml "$file" ;;
     json) _check_json "$file" ;;
+    python) _check_python "$file" ;;
     *) _check "$kind" "$file" ;;
   esac
 }
@@ -151,7 +152,7 @@ fi
 
 for t in "$work"/export-*; do
   [[ -n "$have_tmux" && -f "$t/.tmux.conf" ]] && _check_tmux "$t/.tmux.conf"
-  while IFS= read -r -d '' f; do _check_composed "$_bash_interp" "$f"; done < <(
+  while IFS= read -r -d '' f; do _check_composed "$(_script_checker "$f")" "$f"; done < <(
     {
       find "$t/.local/bin" -type f -not -name '*.ps1' -not -name '*.cmd' -print0 2>/dev/null
       find "$t" -type f \( -name '*.sh' -o -name '*.bash' \) -print0 2>/dev/null
