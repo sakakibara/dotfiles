@@ -114,9 +114,13 @@ _brew_resolves() {
   local kind="$1" name="$2"
   case "$kind" in
     cask)
+      if [[ "$name" == */* ]]; then
+        brew tap "${name%/*}" >/dev/null 2>&1 || return 1
+        brew trust --cask "$name" >/dev/null 2>&1 || return 1
+      fi
       local json
       json=$(brew info --cask --json=v2 "$name" 2>/dev/null) || return 1
-      [[ "$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["casks"][0]["token"] if d["casks"] else "")')" == "$name" ]] ;;
+      [[ "$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["casks"][0] if d["casks"] else {}; print(c.get("full_token" if "/" in sys.argv[1] else "token", ""))' "$name")" == "$name" ]] ;;
     brew)
       # A tap-qualified name (owner/tap/formula) lives in a third-party tap:
       # tap it and trust the specific formula so Homebrew 6+ will load it,
