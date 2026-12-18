@@ -221,6 +221,10 @@ name = "alfred"
 kind = "cask"
 
 [[packages]]
+name = "nikitabobko/tap/aerospace"
+kind = "cask"
+
+[[packages]]
 name = "anytype"
 kind = "cask"
 when = "profile=personal"

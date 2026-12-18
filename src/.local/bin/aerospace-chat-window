@@ -1,0 +1,28 @@
+#!/bin/bash
+set -u
+
+id=${AEROSPACE_WINDOW_ID:-}
+[ -n "$id" ] || exit 0
+sleep 0.7
+
+line=$(aerospace list-windows --all \
+  --format '%{window-id}|%{app-bundle-id}|%{workspace}|%{window-layout}|%{window-title}' |
+  grep "^$id|") || exit 0
+IFS='|' read -r _ app ws layout title <<EOF
+$line
+EOF
+
+[ "$layout" = floating ] && exit 0
+[ "$ws" = 1 ] && exit 0
+case $app in
+com.microsoft.teams2 | com.microsoft.Outlook)
+  case $title in
+  *@*) ;;
+  *) exit 0 ;;
+  esac
+  ;;
+esac
+
+others=$(aerospace list-windows --workspace 1 --app-bundle-id "$app" --format '%{window-id}')
+[ -z "$others" ] || exit 0
+aerospace move-node-to-workspace --window-id "$id" 1
