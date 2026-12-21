@@ -161,7 +161,23 @@ steps:
 
 It also fails unless the tag is `v<major>.<minor>.<patch>` and equals the version in the project's manifest (`build.zig.zon`, `Cargo.toml`, ...). The branch regex expresses the release-branch set without version branches. This replaces re-running the test matrix on the tag.
 
-The release body is that version's CHANGELOG section (carrying every release-notes item `published-compatibility` requires), or without a CHANGELOG notes written to the same headings; never GitHub's generated notes. A project shipping binaries creates the release as a draft, uploads every asset with a `SHA256SUMS` (which its installer verifies, where it has one), then publishes; propose enabling immutable releases for it (a security setting), so published assets cannot be replaced.
+The release body is that version's CHANGELOG section (carrying every release-notes item `published-compatibility` requires), or without a CHANGELOG notes written to the same headings; never GitHub's generated notes. GitHub shows every newline in release notes as a line break, so the workflow pipes the extracted section through this program, the same in every repo, which joins each paragraph and list item onto one line and leaves code blocks, headings, table rows, and link definitions as they are (CHANGELOG.md keeps its wrapping); notes posted by hand go through `gh release edit --notes-file` with one line per paragraph. A project shipping binaries creates the release as a draft, uploads every asset with a `SHA256SUMS` (which its installer verifies, where it has one), then publishes; propose enabling immutable releases for it (a security setting), so published assets cannot be replaced.
+
+```sh
+awk '
+  function flush() { if (buf != "") print buf; buf = "" }
+  /^[[:space:]]*(```|~~~)/ { flush(); fence = !fence; row = 0; print; next }
+  fence { print; next }
+  /^[[:space:]]*$/ { flush(); row = 0; print; next }
+  /^[[:space:]]*#+([[:space:]]|$)/ { flush(); row = 0; print; next }
+  /^[[:space:]]*\[[^]]+\]:[[:space:]]/ && buf == "" { row = 0; print; next }
+  /^[[:space:]]*\|/ && (buf == "" || row) { flush(); row = 1; print; next }
+  /^[[:space:]]*>/ && buf ~ /^[[:space:]]*>/ { sub(/^[[:space:]]*>[[:space:]]?/, ""); buf = buf " " $0; next }
+  /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ || /^[[:space:]]*>/ { flush(); row = 0; buf = $0; next }
+  { row = 0; if (buf == "") buf = $0; else { sub(/^[[:space:]]+/, ""); buf = buf " " $0 } }
+  END { flush() }
+'
+```
 
 ## Repos without CI
 

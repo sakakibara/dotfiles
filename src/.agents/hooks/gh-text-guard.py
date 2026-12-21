@@ -11,9 +11,12 @@ SEPARATORS = {";", "&&", "||", "|", "&", "\n"}
 TEXT_VERBS = {
     "pr": {"create", "edit", "comment", "review"},
     "issue": {"create", "edit", "comment"},
+    "release": {"create", "edit"},
 }
 ITEM = re.compile(r"^\s*([-*+]|\d+[.)])\s")
-BLOCK = re.compile(r"^\s*(#|\||>|<!--|</?[A-Za-z])")
+BLOCK = re.compile(r"^\s*(#|>|<!--|</?(details|summary|div|p|pre|table|thead|tbody|tr|td|th|ul|ol|li|dl|dt|dd|h[1-6]|hr|blockquote|section|figure|img|picture)\b)", re.I)
+ROW = re.compile(r"^\s*\|")
+LINKDEF = re.compile(r"^\s*\[[^]]+\]:\s")
 TRAILER = re.compile(r"^\s*(Fixes|Closes|Resolves|Refs|Co-authored-by|Signed-off-by)\b", re.I)
 FENCE = re.compile(r"^\s*(```|~~~)")
 DYNAMIC = re.compile(r"\$\(|`|\$\{?[A-Za-z_]")
@@ -52,9 +55,9 @@ def wrapped_lines(text):
         prev = lines[i - 1]
         if not line.strip() or not prev.strip():
             continue
-        if FENCE.match(prev) or BLOCK.match(prev) or TRAILER.match(prev):
+        if FENCE.match(prev) or BLOCK.match(prev) or ROW.match(prev) or TRAILER.match(prev) or LINKDEF.match(prev):
             continue
-        if ITEM.match(line) or BLOCK.match(line) or TRAILER.match(line):
+        if ITEM.match(line) or BLOCK.match(line) or TRAILER.match(line) or LINKDEF.match(line):
             continue
         if line.startswith("    ") and not prev.startswith("    ") and not ITEM.match(prev):
             continue
@@ -89,21 +92,23 @@ def body_sources(args, api):
                 i += 1
             i += 1
             continue
-        if a in ("--body", "-b") and nxt is not None:
+        if a in ("--body", "-b", "--notes", "-n") and nxt is not None:
             out.append(("inline", nxt))
             i += 2
             continue
-        if a.startswith("--body="):
+        if a.startswith(("--body=", "--notes=")):
             out.append(("inline", a.split("=", 1)[1]))
-        elif a in ("--body-file", "-F") and nxt is not None:
+        elif a in ("--body-file", "--notes-file", "-F") and nxt is not None:
             out.append(("file", nxt) if nxt != "-" else ("unreadable", "stdin"))
             i += 2
             continue
-        elif a.startswith("--body-file="):
+        elif a.startswith(("--body-file=", "--notes-file=")):
             v = a.split("=", 1)[1]
             out.append(("file", v) if v != "-" else ("unreadable", "stdin"))
         elif a in ("--fill", "--fill-first", "--fill-verbose", "-f"):
             out.append(("unreadable", "--fill copies the commit message"))
+        elif a == "--notes-from-tag":
+            out.append(("unreadable", "--notes-from-tag copies the tag message"))
         i += 1
     return out
 
@@ -119,7 +124,7 @@ def gh_args(seg):
     rest = seg[i + 1:]
     words = [w for w in rest if not w.startswith("-")]
     if len(words) >= 1 and words[0] == "api":
-        if not any(w.startswith(("repos/", "/repos/")) for w in words[1:]):
+        if not any(w.startswith(("repos/", "/repos/")) or w == "graphql" for w in words[1:]):
             return None
         return rest, True
     if len(words) >= 2 and words[1] in TEXT_VERBS.get(words[0], set()):
