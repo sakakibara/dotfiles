@@ -51,6 +51,10 @@
           {
             "type": "command",
             "command": "python3 \"$HOME/.agents/hooks/commit-style-guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.agents/hooks/gh-text-guard.py\""
           }
         ]
       }
