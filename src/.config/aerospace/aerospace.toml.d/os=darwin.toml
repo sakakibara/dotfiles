@@ -73,23 +73,23 @@ PATH = '/opt/homebrew/bin:/opt/homebrew/sbin:${PATH}'
 # All possible commands: https://nikitabobko.github.io/AeroSpace/commands
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#layout
-cmd-alt-ctrl-shift-t = 'layout tiles horizontal vertical'
-cmd-alt-ctrl-shift-a = 'layout accordion horizontal vertical'
+alt-ctrl-shift-t = 'layout tiles horizontal vertical'
+alt-ctrl-shift-a = 'layout accordion horizontal vertical'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#focus
-cmd-alt-ctrl-shift-h = 'focus --boundaries all-monitors-outer-frame left'
-cmd-alt-ctrl-shift-j = 'focus --boundaries all-monitors-outer-frame down'
-cmd-alt-ctrl-shift-k = 'focus --boundaries all-monitors-outer-frame up'
-cmd-alt-ctrl-shift-l = 'focus --boundaries all-monitors-outer-frame right'
+alt-ctrl-shift-h = 'focus --boundaries all-monitors-outer-frame left'
+alt-ctrl-shift-j = 'focus --boundaries all-monitors-outer-frame down'
+alt-ctrl-shift-k = 'focus --boundaries all-monitors-outer-frame up'
+alt-ctrl-shift-l = 'focus --boundaries all-monitors-outer-frame right'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#move
-alt-ctrl-shift-h = 'move --boundaries all-monitors-outer-frame left'
-alt-ctrl-shift-j = 'move --boundaries all-monitors-outer-frame down'
-alt-ctrl-shift-k = 'move --boundaries all-monitors-outer-frame up'
-alt-ctrl-shift-l = 'move --boundaries all-monitors-outer-frame right'
+cmd-alt-ctrl-shift-h = 'move --boundaries all-monitors-outer-frame left'
+cmd-alt-ctrl-shift-j = 'move --boundaries all-monitors-outer-frame down'
+cmd-alt-ctrl-shift-k = 'move --boundaries all-monitors-outer-frame up'
+cmd-alt-ctrl-shift-l = 'move --boundaries all-monitors-outer-frame right'
 
-cmd-alt-ctrl-shift-m = 'focus-monitor --wrap-around next'
-alt-ctrl-shift-m = 'move-node-to-monitor --wrap-around --focus-follows-window next'
+alt-ctrl-shift-m = 'focus-monitor --wrap-around next'
+cmd-alt-ctrl-shift-m = 'move-node-to-monitor --wrap-around --focus-follows-window next'
 # See: https://nikitabobko.github.io/AeroSpace/commands#move-workspace-to-monitor
 alt-ctrl-shift-slash = 'move-workspace-to-monitor --wrap-around next'
 
@@ -97,32 +97,32 @@ alt-ctrl-shift-slash = 'move-workspace-to-monitor --wrap-around next'
 alt-ctrl-shift-minus = 'resize smart -50'
 alt-ctrl-shift-equal = 'resize smart +50'
 
-cmd-alt-ctrl-shift-enter = 'fullscreen'
+alt-ctrl-shift-enter = 'fullscreen'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#workspace
-cmd-alt-ctrl-shift-1 = 'workspace 1'
-cmd-alt-ctrl-shift-2 = 'workspace 2'
-cmd-alt-ctrl-shift-3 = 'workspace 3'
-cmd-alt-ctrl-shift-4 = 'workspace 4'
-cmd-alt-ctrl-shift-5 = 'workspace 5'
-cmd-alt-ctrl-shift-6 = 'workspace 6'
-cmd-alt-ctrl-shift-7 = 'workspace 7'
-cmd-alt-ctrl-shift-8 = 'workspace 8'
-cmd-alt-ctrl-shift-9 = 'workspace 9'
+alt-ctrl-shift-1 = 'workspace 1'
+alt-ctrl-shift-2 = 'workspace 2'
+alt-ctrl-shift-3 = 'workspace 3'
+alt-ctrl-shift-4 = 'workspace 4'
+alt-ctrl-shift-5 = 'workspace 5'
+alt-ctrl-shift-6 = 'workspace 6'
+alt-ctrl-shift-7 = 'workspace 7'
+alt-ctrl-shift-8 = 'workspace 8'
+alt-ctrl-shift-9 = 'workspace 9'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#move-node-to-workspace
-alt-ctrl-shift-1 = 'move-node-to-workspace 1'
-alt-ctrl-shift-2 = 'move-node-to-workspace 2'
-alt-ctrl-shift-3 = 'move-node-to-workspace 3'
-alt-ctrl-shift-4 = 'move-node-to-workspace 4'
-alt-ctrl-shift-5 = 'move-node-to-workspace 5'
-alt-ctrl-shift-6 = 'move-node-to-workspace 6'
-alt-ctrl-shift-7 = 'move-node-to-workspace 7'
-alt-ctrl-shift-8 = 'move-node-to-workspace 8'
-alt-ctrl-shift-9 = 'move-node-to-workspace 9'
+cmd-alt-ctrl-shift-1 = 'move-node-to-workspace 1'
+cmd-alt-ctrl-shift-2 = 'move-node-to-workspace 2'
+cmd-alt-ctrl-shift-3 = 'move-node-to-workspace 3'
+cmd-alt-ctrl-shift-4 = 'move-node-to-workspace 4'
+cmd-alt-ctrl-shift-5 = 'move-node-to-workspace 5'
+cmd-alt-ctrl-shift-6 = 'move-node-to-workspace 6'
+cmd-alt-ctrl-shift-7 = 'move-node-to-workspace 7'
+cmd-alt-ctrl-shift-8 = 'move-node-to-workspace 8'
+cmd-alt-ctrl-shift-9 = 'move-node-to-workspace 9'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#workspace-back-and-forth
-cmd-alt-ctrl-shift-tab = 'workspace-back-and-forth'
+alt-ctrl-shift-tab = 'workspace-back-and-forth'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#mode
 alt-ctrl-shift-semicolon = 'mode service'
@@ -139,41 +139,41 @@ f = [
 b = ['balance-sizes', 'mode main']
 alt-ctrl-shift-semicolon = 'mode main'
 
-alt-ctrl-shift-h = ['join-with left', 'mode main']
-alt-ctrl-shift-j = ['join-with down', 'mode main']
-alt-ctrl-shift-k = ['join-with up', 'mode main']
-alt-ctrl-shift-l = ['join-with right', 'mode main']
+cmd-alt-ctrl-shift-h = ['join-with left', 'mode main']
+cmd-alt-ctrl-shift-j = ['join-with down', 'mode main']
+cmd-alt-ctrl-shift-k = ['join-with up', 'mode main']
+cmd-alt-ctrl-shift-l = ['join-with right', 'mode main']
 
-cmd-alt-ctrl-shift-1 = ['workspace 1', 'mode main']
-cmd-alt-ctrl-shift-2 = ['workspace 2', 'mode main']
-cmd-alt-ctrl-shift-3 = ['workspace 3', 'mode main']
-cmd-alt-ctrl-shift-4 = ['workspace 4', 'mode main']
-cmd-alt-ctrl-shift-5 = ['workspace 5', 'mode main']
-cmd-alt-ctrl-shift-6 = ['workspace 6', 'mode main']
-cmd-alt-ctrl-shift-7 = ['workspace 7', 'mode main']
-cmd-alt-ctrl-shift-8 = ['workspace 8', 'mode main']
-cmd-alt-ctrl-shift-9 = ['workspace 9', 'mode main']
-alt-ctrl-shift-1 = ['move-node-to-workspace 1', 'mode main']
-alt-ctrl-shift-2 = ['move-node-to-workspace 2', 'mode main']
-alt-ctrl-shift-3 = ['move-node-to-workspace 3', 'mode main']
-alt-ctrl-shift-4 = ['move-node-to-workspace 4', 'mode main']
-alt-ctrl-shift-5 = ['move-node-to-workspace 5', 'mode main']
-alt-ctrl-shift-6 = ['move-node-to-workspace 6', 'mode main']
-alt-ctrl-shift-7 = ['move-node-to-workspace 7', 'mode main']
-alt-ctrl-shift-8 = ['move-node-to-workspace 8', 'mode main']
-alt-ctrl-shift-9 = ['move-node-to-workspace 9', 'mode main']
-cmd-alt-ctrl-shift-h = ['focus --boundaries all-monitors-outer-frame left', 'mode main']
-cmd-alt-ctrl-shift-j = ['focus --boundaries all-monitors-outer-frame down', 'mode main']
-cmd-alt-ctrl-shift-k = ['focus --boundaries all-monitors-outer-frame up', 'mode main']
-cmd-alt-ctrl-shift-l = ['focus --boundaries all-monitors-outer-frame right', 'mode main']
-cmd-alt-ctrl-shift-t = ['layout tiles horizontal vertical', 'mode main']
-cmd-alt-ctrl-shift-a = ['layout accordion horizontal vertical', 'mode main']
+alt-ctrl-shift-1 = ['workspace 1', 'mode main']
+alt-ctrl-shift-2 = ['workspace 2', 'mode main']
+alt-ctrl-shift-3 = ['workspace 3', 'mode main']
+alt-ctrl-shift-4 = ['workspace 4', 'mode main']
+alt-ctrl-shift-5 = ['workspace 5', 'mode main']
+alt-ctrl-shift-6 = ['workspace 6', 'mode main']
+alt-ctrl-shift-7 = ['workspace 7', 'mode main']
+alt-ctrl-shift-8 = ['workspace 8', 'mode main']
+alt-ctrl-shift-9 = ['workspace 9', 'mode main']
+cmd-alt-ctrl-shift-1 = ['move-node-to-workspace 1', 'mode main']
+cmd-alt-ctrl-shift-2 = ['move-node-to-workspace 2', 'mode main']
+cmd-alt-ctrl-shift-3 = ['move-node-to-workspace 3', 'mode main']
+cmd-alt-ctrl-shift-4 = ['move-node-to-workspace 4', 'mode main']
+cmd-alt-ctrl-shift-5 = ['move-node-to-workspace 5', 'mode main']
+cmd-alt-ctrl-shift-6 = ['move-node-to-workspace 6', 'mode main']
+cmd-alt-ctrl-shift-7 = ['move-node-to-workspace 7', 'mode main']
+cmd-alt-ctrl-shift-8 = ['move-node-to-workspace 8', 'mode main']
+cmd-alt-ctrl-shift-9 = ['move-node-to-workspace 9', 'mode main']
+alt-ctrl-shift-h = ['focus --boundaries all-monitors-outer-frame left', 'mode main']
+alt-ctrl-shift-j = ['focus --boundaries all-monitors-outer-frame down', 'mode main']
+alt-ctrl-shift-k = ['focus --boundaries all-monitors-outer-frame up', 'mode main']
+alt-ctrl-shift-l = ['focus --boundaries all-monitors-outer-frame right', 'mode main']
+alt-ctrl-shift-t = ['layout tiles horizontal vertical', 'mode main']
+alt-ctrl-shift-a = ['layout accordion horizontal vertical', 'mode main']
 alt-ctrl-shift-minus = ['resize smart -50', 'mode main']
 alt-ctrl-shift-equal = ['resize smart +50', 'mode main']
-cmd-alt-ctrl-shift-tab = ['workspace-back-and-forth', 'mode main']
-cmd-alt-ctrl-shift-enter = ['fullscreen', 'mode main']
-cmd-alt-ctrl-shift-m = ['focus-monitor --wrap-around next', 'mode main']
-alt-ctrl-shift-m = ['move-node-to-monitor --wrap-around --focus-follows-window next', 'mode main']
+alt-ctrl-shift-tab = ['workspace-back-and-forth', 'mode main']
+alt-ctrl-shift-enter = ['fullscreen', 'mode main']
+alt-ctrl-shift-m = ['focus-monitor --wrap-around next', 'mode main']
+cmd-alt-ctrl-shift-m = ['move-node-to-monitor --wrap-around --focus-follows-window next', 'mode main']
 alt-ctrl-shift-slash = ['move-workspace-to-monitor --wrap-around next', 'mode main']
 
 
