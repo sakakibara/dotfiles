@@ -39,6 +39,7 @@ For load-bearing API or semantic changes, use independent adversarial review. As
 - Explain why every required change is required. Distinguish required cleanup from optional suggestions; low severity does not mean optional, and labels such as "minor" must not imply otherwise.
 - Consolidate verified findings after the audit so the contributor receives one stable target instead of avoidable drip-fed comments.
 - Audit the actual draft for technical accuracy, current line anchors, readability, tone, and posting-script safety.
+- Choose the review event from its content: any required change means `REQUEST_CHANGES`; `COMMENT` only when every point is optional or a question; `APPROVE` only when nothing remains to change. State the event in the preview. A submitted review's event cannot be changed, so a wrong one is corrected only by another review.
 - Keep posting scripts unposted until the audit is complete. Guard them against a changed PR head and show the complete preview before requesting confirmation.
 
 If an earlier recommendation is proven wrong, acknowledge it promptly and specifically. Do not silently rewrite a discussion after the contributor has replied. Add a chronological correction unless editing is clearly less confusing and no intervening discussion depends on the old text.
