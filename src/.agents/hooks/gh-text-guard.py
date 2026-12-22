@@ -17,6 +17,7 @@ ITEM = re.compile(r"^\s*([-*+]|\d+[.)])\s")
 BLOCK = re.compile(r"^\s*(#|>|<!--|</?(details|summary|div|p|pre|table|thead|tbody|tr|td|th|ul|ol|li|dl|dt|dd|h[1-6]|hr|blockquote|section|figure|img|picture)\b)", re.I)
 ROW = re.compile(r"^\s*\|")
 LINKDEF = re.compile(r"^\s*\[[^]]+\]:\s")
+SENTENCE_END = re.compile(r"([.!?:。！？：」』）)]|[すただんいるうよねか])[*_`\"']*\s*$|(  |\\)$")
 TRAILER = re.compile(r"^\s*(Fixes|Closes|Resolves|Refs|Co-authored-by|Signed-off-by)\b", re.I)
 FENCE = re.compile(r"^\s*(```|~~~)")
 DYNAMIC = re.compile(r"\$\(|`|\$\{?[A-Za-z_]")
@@ -55,7 +56,7 @@ def wrapped_lines(text):
         prev = lines[i - 1]
         if not line.strip() or not prev.strip():
             continue
-        if FENCE.match(prev) or BLOCK.match(prev) or ROW.match(prev) or TRAILER.match(prev) or LINKDEF.match(prev):
+        if FENCE.match(prev) or BLOCK.match(prev) or ROW.match(prev) or TRAILER.match(prev) or LINKDEF.match(prev) or SENTENCE_END.search(prev):
             continue
         if ITEM.match(line) or BLOCK.match(line) or TRAILER.match(line) or LINKDEF.match(line):
             continue
