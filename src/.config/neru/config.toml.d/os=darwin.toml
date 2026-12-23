@@ -1,0 +1,40 @@
+[general]
+hide_overlay_in_screen_share = true
+
+[hotkeys]
+"F18" = "hints --action left_click"
+"F19" = "scroll"
+"Primary+Shift+G" = "__disabled__"
+"Primary+Shift+C" = "__disabled__"
+"Primary+Shift+B" = "__disabled__"
+
+[hints]
+include_menubar_hints = true
+additional_menubar_hints_targets = [
+  "com.apple.TextInputMenuAgent",
+  "com.apple.controlcenter",
+  "com.apple.MenuBarAgent",
+  "com.apple.systemuiserver",
+  "com.y3owk1n.neru",
+  "com.superlogical.rex",
+  "org.pqrs.Karabiner-Console-User-Server",
+  "com.vorssaint.utils",
+  "ru.keepcoder.Telegram",
+  "com.anthropic.claudefordesktop",
+  "com.1password.1password",
+  "dev.kdrag0n.MacVirt",
+  "bobko.aerospace",
+  "com.logi.ghub",
+  "85C27NK92C.com.flexibits.fantastical2.mac.helper",
+  "com.runningwithcrayons.Alfred",
+  "com.rogueamoeba.soundsource",
+]
+
+[hints.hotkeys]
+"F18" = "bisect"
+
+[bisect.hotkeys]
+"F18" = ["action left_click", "idle"]
+
+[scroll.hotkeys]
+"F19" = "idle"

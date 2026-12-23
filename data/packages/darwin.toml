@@ -320,6 +320,10 @@ kind = "cask"
 when = "profile=personal"
 
 [[packages]]
+name = "y3owk1n/tap/neru"
+kind = "cask"
+
+[[packages]]
 name = "orbstack"
 kind = "cask"
 
