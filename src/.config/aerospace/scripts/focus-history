@@ -1,0 +1,45 @@
+#!/bin/bash
+# mox: when os=darwin
+set -u
+for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+  PATH=$PATH:$prefix/bin
+done
+export PATH
+
+[ $# -eq 0 ] || exit 0
+
+dir=${TMPDIR:-/tmp}/aerospace-keys
+nl=$'\n'
+if [ -z "${AEROSPACE_FOCUS_LOCKED:-}" ]; then
+  mkdir -p "$dir" || exit 0
+  AEROSPACE_FOCUS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "$dir/focus.lock" "$0"
+fi
+
+query="list-monitors --focused --format '%{monitor-id}|%{monitor-name}'; list-windows --focused --format '%{window-id}' || true"
+if [ -n "${AEROSPACE_KEYS_LOCKED:-}" ]; then
+  focused=$(aerospace eval "$query" 2>/dev/null) || exit 0
+else
+  focused=$(/usr/bin/lockf -k -s -t 0 "${TMPDIR:-/tmp}/aerospace-keys.lock" aerospace eval "$query" 2>/dev/null) || exit 0
+fi
+monitor=${focused%%"$nl"*}
+id=''
+case $focused in *"$nl"*) id=${focused#*"$nl"} ;; esac
+mid=${monitor%%|*}
+name=${monitor#*|}
+case $mid in '' | *[!0-9]*) exit 0 ;; esac
+[ "$name" != "$monitor" ] && [ -n "$name" ] || exit 0
+case $id in *[!0-9]*) exit 0 ;; esac
+
+current='' previous='' screen='' before=''
+if [ -f "$dir/focus" ]; then
+  { IFS= read -r current; IFS= read -r previous; IFS= read -r screen; IFS= read -r before; } <"$dir/focus"
+fi
+changed=''
+if [ -n "$id" ] && [ "$id" != "$current" ]; then
+  previous=$current current=$id changed=1
+fi
+if [ "$monitor" != "$screen" ]; then
+  before=$screen screen=$monitor changed=1
+fi
+[ -n "$changed" ] || exit 0
+printf '%s\n%s\n%s\n%s\n' "$current" "$previous" "$screen" "$before" >"$dir/focus.$$" && mv -f "$dir/focus.$$" "$dir/focus"

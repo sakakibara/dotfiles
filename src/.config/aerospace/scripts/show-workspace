@@ -1,0 +1,75 @@
+#!/bin/bash
+# mox: when os=darwin
+set -u
+for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+  PATH=$PATH:$prefix/bin
+done
+export PATH
+
+[ $# -eq 1 ] || exit 0
+case $1 in
+[1-9] | 10 | --back) ;;
+*) exit 0 ;;
+esac
+
+if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
+  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0" "$@"
+fi
+
+dir=${TMPDIR:-/tmp}/aerospace-keys
+history=${0%/*}/focus-history
+nl=$'\n'
+mkdir -p "$dir" || exit 0
+
+here=$(aerospace list-workspaces --focused --format '%{monitor-id}|%{workspace}|%{monitor-name}') || exit 0
+mid=${here%%|*}
+rest=${here#*|}
+cur=${rest%%|*}
+name=${rest#*|}
+case $here in *"$nl"*) exit 0 ;; esac
+case $mid in '' | *[!0-9]*) exit 0 ;; esac
+case $cur in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+[ "$rest" != "$here" ] && [ "$name" != "$rest" ] && [ -n "$name" ] || exit 0
+
+if [ "$1" = --back ]; then
+  target=
+  if [ -f "$dir/previous" ]; then
+    while IFS= read -r line; do
+      [ "${line%|*}" = "$name" ] && target=${line##*|}
+    done <"$dir/previous"
+  fi
+else
+  target=$1
+fi
+case $target in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+[ "$target" != "$cur" ] || exit 0
+
+all=$(aerospace list-workspaces --all --format '%{workspace}|%{workspace-is-visible}|%{monitor-id}') || exit 0
+state=
+while IFS= read -r line; do
+  [ "${line%|*|*}" = "$target" ] && state=${line#"$target"|}
+done <<EOF
+$all
+EOF
+visible=${state%|*}
+tmid=${state#*|}
+case $visible in true | false) ;; *) exit 0 ;; esac
+case $tmid in '' | *[!0-9]*) exit 0 ;; esac
+
+"$history"
+if [ "$visible" = true ]; then
+  [ "$1" != --back ] || exit 0
+  aerospace focus-monitor "$tmid" || exit 0
+else
+  aerospace eval "focus-monitor $mid && summon-workspace --fail-if-noop $target" || exit 0
+  {
+    if [ -f "$dir/previous" ]; then
+      while IFS= read -r line; do
+        [ "${line%|*}" = "$name" ] || printf '%s\n' "$line"
+      done <"$dir/previous"
+    fi
+    printf '%s|%s\n' "$name" "$cur"
+  } >"$dir/previous.$$" && mv -f "$dir/previous.$$" "$dir/previous"
+fi
+aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
+"$history"

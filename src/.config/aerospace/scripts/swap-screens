@@ -1,0 +1,76 @@
+#!/bin/bash
+# mox: when os=darwin
+set -u
+for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+  PATH=$PATH:$prefix/bin
+done
+export PATH
+
+[ $# -eq 0 ] || exit 0
+
+if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
+  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0"
+fi
+
+dir=${TMPDIR:-/tmp}/aerospace-keys
+history=${0%/*}/focus-history
+nl=$'\n'
+mkdir -p "$dir" || exit 0
+
+here=$(aerospace list-workspaces --focused --format '%{monitor-id}|%{workspace}|%{monitor-name}') || exit 0
+mid=${here%%|*}
+rest=${here#*|}
+cur=${rest%%|*}
+name=${rest#*|}
+case $here in *"$nl"*) exit 0 ;; esac
+case $mid in '' | *[!0-9]*) exit 0 ;; esac
+case $cur in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+[ "$rest" != "$here" ] && [ "$name" != "$rest" ] && [ -n "$name" ] || exit 0
+
+"$history"
+screen='' before=''
+if [ -f "$dir/focus" ]; then
+  { IFS= read -r _; IFS= read -r _; IFS= read -r screen; IFS= read -r before; } <"$dir/focus"
+fi
+if [ "$screen" = "$mid|$name" ]; then
+  partner=$before
+else
+  partner=$screen
+fi
+
+monitors=$(aerospace list-monitors --format '%{monitor-id}|%{monitor-name}') || exit 0
+found='' other='' count=0
+while IFS= read -r line; do
+  count=$((count + 1))
+  [ "$line" != "$partner" ] || found=$line
+  [ "$line" = "$mid|$name" ] || other=$line
+done <<EOF
+$monitors
+EOF
+if [ -z "$found" ]; then
+  [ "$count" -eq 2 ] || exit 0
+  found=$other
+fi
+tmid=${found%%|*}
+tname=${found#*|}
+case $tmid in '' | *[!0-9]*) exit 0 ;; esac
+[ "$tmid" != "$mid" ] && [ -n "$tname" ] && [ "$tname" != "$found" ] || exit 0
+
+other=$(aerospace list-workspaces --monitor "$tmid" --visible --format '%{workspace}') || exit 0
+case $other in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+[ "$other" != "$cur" ] || exit 0
+
+aerospace eval "focus-monitor $mid && summon-workspace --fail-if-noop $other && (focus-monitor $tmid && summon-workspace $cur && focus-monitor $mid || focus-monitor $mid && summon-workspace $cur && focus-monitor $tmid && summon-workspace $other && focus-monitor $mid)" || exit 0
+after=$(aerospace list-workspaces --monitor "$mid" --visible --format '%{workspace}') || exit 0
+[ "$after" = "$other" ] || exit 0
+
+{
+  if [ -f "$dir/previous" ]; then
+    while IFS= read -r line; do
+      [ "${line%|*}" = "$name" ] || [ "${line%|*}" = "$tname" ] || printf '%s\n' "$line"
+    done <"$dir/previous"
+  fi
+  printf '%s|%s\n%s|%s\n' "$name" "$cur" "$tname" "$other"
+} >"$dir/previous.$$" && mv -f "$dir/previous.$$" "$dir/previous"
+aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
+"$history"

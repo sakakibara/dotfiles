@@ -1,0 +1,83 @@
+#!/bin/bash
+# mox: when os=darwin
+set -u
+for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+  PATH=$PATH:$prefix/bin
+done
+export PATH
+
+if [ $# -eq 1 ] && [ "$1" = list ]; then
+  json=$(aerospace list-windows --all --json --format '%{window-id} %{app-name} %{window-title} %{workspace} %{monitor-name}') || json=
+  items=
+  id='' app='' title='' ws='' mon=''
+  while IFS= read -r line; do
+    case $line in
+    '    "app-name" : '*) app=${line#'    "app-name" : '} ;;
+    '    "monitor-name" : '*) mon=${line#'    "monitor-name" : '} ;;
+    '    "window-id" : '*) id=${line#'    "window-id" : '} ;;
+    '    "window-title" : '*) title=${line#'    "window-title" : '} ;;
+    '    "workspace" : '*) ws=${line#'    "workspace" : '} ;;
+    '  }' | '  },')
+      id=${id%,} app=${app%,} title=${title%,} ws=${ws%,} mon=${mon%,}
+      case $id in '' | *[!0-9]*) id= ;; esac
+      for v in "$app" "$title" "$ws" "$mon"; do
+        case $v in \"*\") ;; *) id= ;; esac
+      done
+      if [ -n "$id" ]; then
+        app=${app#\"} title=${title#\"} ws=${ws#\"} mon=${mon#\"}
+        app=${app%\"} title=${title%\"} ws=${ws%\"} mon=${mon%\"}
+        items="$items${items:+,}{\"title\":\"$app\",\"subtitle\":\"$title - workspace $ws - $mon\",\"arg\":\"$id\",\"match\":\"$app $title $ws $mon\"}"
+      fi
+      id='' app='' title='' ws='' mon=''
+      ;;
+    esac
+  done <<EOF
+$json
+EOF
+  printf '{"items":[%s]}\n' "$items"
+  exit 0
+fi
+
+[ $# -eq 2 ] || exit 0
+case $1 in
+here | there) ;;
+*) exit 0 ;;
+esac
+case $2 in '' | *[!0-9]*) exit 0 ;; esac
+
+if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
+  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0" "$@"
+fi
+
+history=${0%/*}/focus-history
+action=$1
+
+if [ "$action" = here ]; then
+  windows=$(aerospace list-windows --all --format '%{window-id}|%{workspace-is-visible}') || exit 0
+  visible=''
+  while IFS= read -r line; do
+    [ "${line%%|*}" = "$2" ] && visible=${line#*|}
+  done <<EOF
+$windows
+EOF
+  case $visible in
+  true) action=there ;;
+  false) ;;
+  *) exit 0 ;;
+  esac
+fi
+
+if [ "$action" = here ]; then
+  here=$(aerospace list-workspaces --focused --format '%{monitor-id}|%{workspace}') || exit 0
+  mid=${here%%|*}
+  cur=${here#*|}
+  case $mid in '' | *[!0-9]*) exit 0 ;; esac
+  case $cur in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+  "$history"
+  aerospace eval "focus-monitor $mid && move-node-to-workspace --window-id $2 $cur && focus --window-id $2" || exit 0
+else
+  "$history"
+  aerospace focus --window-id "$2" || exit 0
+fi
+aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
+"$history"

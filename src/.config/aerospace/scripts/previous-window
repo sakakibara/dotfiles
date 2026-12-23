@@ -1,0 +1,32 @@
+#!/bin/bash
+# mox: when os=darwin
+set -u
+for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
+  PATH=$PATH:$prefix/bin
+done
+export PATH
+
+[ $# -eq 0 ] || exit 0
+
+if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
+  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0"
+fi
+
+dir=${TMPDIR:-/tmp}/aerospace-keys
+history=${0%/*}/focus-history
+
+now=$(aerospace list-windows --focused --format '%{window-id}' 2>/dev/null) || now=
+"$history"
+[ -f "$dir/focus" ] || exit 0
+current='' previous=''
+{ IFS= read -r current; IFS= read -r previous; } <"$dir/focus"
+if [ -n "$now" ] && [ "$now" = "$current" ]; then
+  target=$previous
+else
+  target=$current
+fi
+case $target in '' | *[!0-9]*) exit 0 ;; esac
+
+aerospace focus --window-id "$target" || exit 0
+aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
+"$history"
