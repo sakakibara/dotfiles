@@ -1,36 +1,26 @@
 #!/bin/bash
 # mox: when os=darwin
 set -u
-for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
-  PATH=$PATH:$prefix/bin
-done
-export PATH
+. "${0%/*}/lib.bash" || exit 0
 
 [ $# -eq 0 ] || exit 0
+lock_keys
 
-if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
-  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0"
-fi
-
-dir=${TMPDIR:-/tmp}/aerospace-keys
-history=${0%/*}/focus-history
-nl=$'\n'
-mkdir -p "$dir" || exit 0
-
-here=$(aerospace list-workspaces --focused --format '%{monitor-id}|%{workspace}|%{monitor-name}') || exit 0
+out=$(aerospace eval "list-workspaces --focused --format 'F|%{monitor-id}|%{workspace}|%{monitor-name}'; list-monitors --format 'M|%{monitor-id}|%{monitor-name}'; list-workspaces --monitor all --visible --format 'V|%{monitor-id}|%{workspace}'; list-windows --focused --format 'N|%{window-id}' || true") || exit 0
+one F "$out" || exit 0
+here=$value
 mid=${here%%|*}
 rest=${here#*|}
 cur=${rest%%|*}
 name=${rest#*|}
-case $here in *"$nl"*) exit 0 ;; esac
 case $mid in '' | *[!0-9]*) exit 0 ;; esac
 case $cur in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
 [ "$rest" != "$here" ] && [ "$name" != "$rest" ] && [ -n "$name" ] || exit 0
+record "$out" "$mid|$name"
 
-"$history"
 screen='' before=''
-if [ -f "$dir/focus" ]; then
-  { IFS= read -r _; IFS= read -r _; IFS= read -r screen; IFS= read -r before; } <"$dir/focus"
+if [ -f "$keys_dir/focus" ]; then
+  { IFS= read -r _; IFS= read -r _; IFS= read -r screen; IFS= read -r before; } <"$keys_dir/focus"
 fi
 if [ "$screen" = "$mid|$name" ]; then
   partner=$before
@@ -38,39 +28,47 @@ else
   partner=$screen
 fi
 
-monitors=$(aerospace list-monitors --format '%{monitor-id}|%{monitor-name}') || exit 0
-found='' other='' count=0
+found='' spare='' count=0
 while IFS= read -r line; do
-  count=$((count + 1))
-  [ "$line" != "$partner" ] || found=$line
-  [ "$line" = "$mid|$name" ] || other=$line
+  case $line in
+  M\|*)
+    line=${line#M|}
+    count=$((count + 1))
+    [ "$line" != "$partner" ] || found=$line
+    [ "$line" = "$mid|$name" ] || spare=$line
+    ;;
+  esac
 done <<EOF
-$monitors
+$out
 EOF
 if [ -z "$found" ]; then
   [ "$count" -eq 2 ] || exit 0
-  found=$other
+  found=$spare
 fi
 tmid=${found%%|*}
 tname=${found#*|}
 case $tmid in '' | *[!0-9]*) exit 0 ;; esac
 [ "$tmid" != "$mid" ] && [ -n "$tname" ] && [ "$tname" != "$found" ] || exit 0
 
-other=$(aerospace list-workspaces --monitor "$tmid" --visible --format '%{workspace}') || exit 0
+other='' shown=0
+while IFS= read -r line; do
+  case $line in
+  "V|$tmid|"*)
+    other=${line#"V|$tmid|"}
+    shown=$((shown + 1))
+    ;;
+  esac
+done <<EOF
+$out
+EOF
+[ "$shown" -eq 1 ] || exit 0
 case $other in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
 [ "$other" != "$cur" ] || exit 0
 
-aerospace eval "focus-monitor $mid && summon-workspace --fail-if-noop $other && (focus-monitor $tmid && summon-workspace $cur && focus-monitor $mid || focus-monitor $mid && summon-workspace $cur && focus-monitor $tmid && summon-workspace $other && focus-monitor $mid)" || exit 0
-after=$(aerospace list-workspaces --monitor "$mid" --visible --format '%{workspace}') || exit 0
-[ "$after" = "$other" ] || exit 0
+out=$(aerospace eval "focus-monitor $mid && summon-workspace --fail-if-noop $other && (focus-monitor $tmid && summon-workspace $cur && focus-monitor $mid && echo -- 'C|ok' || focus-monitor $mid && summon-workspace $cur && focus-monitor $tmid && summon-workspace $other && focus-monitor $mid); list-workspaces --monitor $mid --visible --format 'A|%{workspace}'; $after") || exit 0
+one C "$out" || exit 0
+one A "$out" && [ "$value" = "$other" ] || exit 0
+recentre
 
-{
-  if [ -f "$dir/previous" ]; then
-    while IFS= read -r line; do
-      [ "${line%|*}" = "$name" ] || [ "${line%|*}" = "$tname" ] || printf '%s\n' "$line"
-    done <"$dir/previous"
-  fi
-  printf '%s|%s\n%s|%s\n' "$name" "$cur" "$tname" "$other"
-} >"$dir/previous.$$" && mv -f "$dir/previous.$$" "$dir/previous"
-aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
-"$history"
+remember "$name" "$cur" "$tname" "$other"
+record "$out"

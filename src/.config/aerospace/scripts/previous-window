@@ -1,25 +1,27 @@
 #!/bin/bash
 # mox: when os=darwin
 set -u
-for prefix in ${DOTFILES_BREW_PREFIXES:-/opt/homebrew /usr/local}; do
-  PATH=$PATH:$prefix/bin
-done
-export PATH
+. "${0%/*}/lib.bash" || exit 0
 
 [ $# -eq 0 ] || exit 0
+lock_keys
 
-if [ -z "${AEROSPACE_KEYS_LOCKED:-}" ]; then
-  AEROSPACE_KEYS_LOCKED=1 exec /usr/bin/lockf -k -s -t 2 "${TMPDIR:-/tmp}/aerospace-keys.lock" "$0"
-fi
-
-dir=${TMPDIR:-/tmp}/aerospace-keys
-history=${0%/*}/focus-history
-
-now=$(aerospace list-windows --focused --format '%{window-id}' 2>/dev/null) || now=
-"$history"
-[ -f "$dir/focus" ] || exit 0
+out=$(aerospace eval "list-workspaces --focused --format 'F|%{monitor-id}|%{workspace}|%{monitor-name}'; list-windows --all --format 'W|%{window-id}|%{workspace}|%{workspace-is-visible}'; list-windows --focused --format 'N|%{window-id}' || true") || exit 0
+one F "$out" || exit 0
+here=$value
+mid=${here%%|*}
+rest=${here#*|}
+cur=${rest%%|*}
+name=${rest#*|}
+case $mid in '' | *[!0-9]*) exit 0 ;; esac
+case $cur in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+[ "$rest" != "$here" ] && [ "$name" != "$rest" ] && [ -n "$name" ] || exit 0
+now=''
+one N "$out" && now=$value
+record "$out" "$mid|$name"
+[ -f "$keys_dir/focus" ] || exit 0
 current='' previous=''
-{ IFS= read -r current; IFS= read -r previous; } <"$dir/focus"
+{ IFS= read -r current; IFS= read -r previous; } <"$keys_dir/focus"
 if [ -n "$now" ] && [ "$now" = "$current" ]; then
   target=$previous
 else
@@ -27,6 +29,24 @@ else
 fi
 case $target in '' | *[!0-9]*) exit 0 ;; esac
 
-aerospace focus --window-id "$target" || exit 0
-aerospace eval 'move-mouse window-force-center || move-mouse monitor-force-center'
-"$history"
+found=''
+while IFS= read -r line; do
+  case $line in "W|$target|"*) found=${line#"W|$target|"} ;; esac
+done <<EOF
+$out
+EOF
+visible=${found##*|}
+where=${found%|*}
+case $visible in true | false) ;; *) exit 0 ;; esac
+
+if [ "$visible" = true ]; then
+  out=$(aerospace eval "focus --window-id $target && ($centre_window); $after") || exit 0
+  record "$out"
+else
+  case $where in '' | *[!0-9A-Za-z_.-]*) exit 0 ;; esac
+  out=$(aerospace eval "focus-monitor $mid && summon-workspace --fail-if-noop $where && focus --window-id $target && echo -- 'C|ok'; $after") || exit 0
+  one C "$out" || exit 0
+  recentre
+  remember "$name" "$cur"
+  record "$out"
+fi
