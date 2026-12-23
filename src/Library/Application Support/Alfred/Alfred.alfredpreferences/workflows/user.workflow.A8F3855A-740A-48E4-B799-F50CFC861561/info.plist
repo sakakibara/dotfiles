@@ -20,6 +20,19 @@
         <false/>
       </dict>
     </array>
+    <key>18300EB2-A3B5-4E42-A093-CE1073F41403</key>
+    <array>
+      <dict>
+        <key>destinationuid</key>
+        <string>53D6CC75-84D3-4DF8-816F-6E4A4A03E80A</string>
+        <key>modifiers</key>
+        <integer>0</integer>
+        <key>modifiersubtext</key>
+        <string></string>
+        <key>vitoclose</key>
+        <false/>
+      </dict>
+    </array>
     <key>53D6CC75-84D3-4DF8-816F-6E4A4A03E80A</key>
     <array>
       <dict>
@@ -82,6 +95,37 @@
       <string>alfred.workflow.trigger.hotkey</string>
       <key>uid</key>
       <string>BD460615-4F45-4A0B-B7E9-C2E05AEFEB82</string>
+      <key>version</key>
+      <integer>2</integer>
+    </dict>
+    <dict>
+      <key>config</key>
+      <dict>
+        <key>action</key>
+        <integer>0</integer>
+        <key>argument</key>
+        <integer>0</integer>
+        <key>focusedappvariable</key>
+        <false/>
+        <key>focusedappvariablename</key>
+        <string></string>
+        <key>hotkey</key>
+        <integer>79</integer>
+        <key>hotmod</key>
+        <integer>8388608</integer>
+        <key>hotstring</key>
+        <string>F18</string>
+        <key>leftcursor</key>
+        <false/>
+        <key>modsmode</key>
+        <integer>0</integer>
+        <key>relatedAppsMode</key>
+        <integer>0</integer>
+      </dict>
+      <key>type</key>
+      <string>alfred.workflow.trigger.hotkey</string>
+      <key>uid</key>
+      <string>18300EB2-A3B5-4E42-A093-CE1073F41403</string>
       <key>version</key>
       <integer>2</integer>
     </dict>
@@ -191,6 +235,13 @@
       <integer>50</integer>
       <key>ypos</key>
       <integer>50</integer>
+    </dict>
+    <key>18300EB2-A3B5-4E42-A093-CE1073F41403</key>
+    <dict>
+      <key>xpos</key>
+      <integer>50</integer>
+      <key>ypos</key>
+      <integer>170</integer>
     </dict>
     <key>53D6CC75-84D3-4DF8-816F-6E4A4A03E80A</key>
     <dict>

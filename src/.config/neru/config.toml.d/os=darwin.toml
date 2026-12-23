@@ -2,11 +2,11 @@
 hide_overlay_in_screen_share = true
 
 [hotkeys]
-"F18" = "hints --action left_click"
-"F19" = "scroll"
+"F19" = "hints --action left_click"
 "Primary+Shift+G" = "__disabled__"
 "Primary+Shift+C" = "__disabled__"
 "Primary+Shift+B" = "__disabled__"
+"Primary+Shift+S" = "__disabled__"
 
 [hints]
 include_menubar_hints = true
@@ -31,10 +31,7 @@ additional_menubar_hints_targets = [
 ]
 
 [hints.hotkeys]
-"F18" = "bisect"
+"F19" = "bisect"
 
 [bisect.hotkeys]
-"F18" = ["action left_click", "idle"]
-
-[scroll.hotkeys]
-"F19" = "idle"
+"F19" = ["action left_click", "idle"]

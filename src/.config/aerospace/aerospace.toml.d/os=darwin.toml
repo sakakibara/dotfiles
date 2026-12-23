@@ -135,6 +135,7 @@ alt-ctrl-shift-tab = 'exec-and-forget ~/.config/aerospace/scripts/show-workspace
 cmd-alt-ctrl-shift-tab = 'exec-and-forget ~/.config/aerospace/scripts/swap-screens'
 
 alt-ctrl-shift-backslash = 'exec-and-forget ~/.config/aerospace/scripts/previous-window'
+f17 = 'exec-and-forget ~/.config/aerospace/scripts/previous-window'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#mode
 alt-ctrl-shift-semicolon = 'mode service'
@@ -206,6 +207,7 @@ cmd-alt-ctrl-shift-down = ['move-node-to-monitor --focus-follows-window down', '
 cmd-alt-ctrl-shift-up = ['move-node-to-monitor --focus-follows-window up', 'mode main']
 cmd-alt-ctrl-shift-right = ['move-node-to-monitor --focus-follows-window right', 'mode main']
 alt-ctrl-shift-backslash = ['exec-and-forget ~/.config/aerospace/scripts/previous-window', 'mode main']
+f17 = ['exec-and-forget ~/.config/aerospace/scripts/previous-window', 'mode main']
 alt-ctrl-shift-f = ['layout floating tiling', 'mode main']
 alt-ctrl-shift-d = ['flatten-workspace-tree', 'mode main']
 alt-ctrl-shift-b = ['balance-sizes', 'mode main']
