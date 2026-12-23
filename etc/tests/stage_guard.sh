@@ -58,8 +58,8 @@ for c in 'git add path-A' 'git add foo-u' 'git add config.environment.json' 'git
          'git add --dry-run src/a.py' 'git stage src/a.py'; do _allowed "$c"; done
 
 # Not covered, by design: sh -c and other interpreters, xargs, git aliases,
-# and any wrapper process (ssh, docker, python). The tripwire reads text;
-# those hide the text.
+# and any wrapper process (ssh, docker, python) given the command as an
+# argument. The tripwire reads text; those hide the text.
 _section "documented gaps stay documented"
 # Asserted as ALLOWED on purpose: if the guard ever starts catching these,
 # the docstring's list of gaps is stale and this is where it shows.
@@ -226,6 +226,66 @@ for c in "git commit --fixup ':/'" "git commit --author '/' -m x" "git commit --
          'cd "$(git rev-parse --show-toplevel)" && git commit -m "Treat * as literal; escape globs"' \
          $'git status # check\ngit commit -m "Treat * as glob; add test"' \
          $'echo a\\ #x \\\ngit add -A'; do _allowed "$c"; done
+
+_section "a staging flag after a quoted operator is seen whatever else the command holds"
+for c in 'git commit -m "Fix x; add y" -a # note' 'git commit -m "a | b" --all # c' \
+         'git commit -m "x && y" -i $(true)' 'git commit -m "$(cat <<'"'"'EOF'"'"'
+Fix x; add y
+EOF
+)" -a # note' \
+         'echo $(git add -A)' 'echo "$(git add .)"' 'cat <(git add -A)' 'x=`git add -A`' \
+         $'cat <<EOF\n$(git add -A)\nEOF' $'cat <<EOF\n`git add .`\nEOF' \
+         $'bash <<\'EOF\'\ngit add -A\nEOF' $'ssh host <<\'EOF\'\ngit add .\nEOF'; do _blocked "$c"; done
+
+_section "a heredoc body that is only data is not read as commands"
+for c in $'cat > notes.md <<\'EOF\'\ngit add .\nEOF' $'cat <<\'EOF\' >> log.txt\ngit add -A\nEOF' \
+         $'git commit -F - <<\'EOF\'\nfeat: x\n\ngit add . is refused\nEOF' \
+         $'cat <<EOF > notes.txt\nrun git add -A later\nEOF' \
+         $'gh pr create --title t --body-file - <<\'EOF\'\nNever run git add -A\nEOF' \
+         $'tee notes.md <<"EOF" >/dev/null\ngit add -A\nEOF\ngit status' \
+         $'git -C sub tag -a v1 -F - <<\'EOF\'\ngit add -A\nEOF'; do _allowed "$c"; done
+
+_section "a heredoc body anything may run stays read as commands"
+for c in $'cat <<\'EOF\' | sh\ngit add -A\nEOF' $'{ cat <<\'EOF\'\ngit add -A\nEOF\n} | sh' \
+         $'( cat <<\'EOF\'\ngit add -A\nEOF\n) | sh' $'if :; then cat <<\'EOF\'\ngit add -A\nEOF\nfi | sh' \
+         $'eval "$(cat <<\'EOF\'\ngit add -A\nEOF\n)"' $'$(cat <<\'EOF\'\ngit add -A\nEOF\n)' \
+         $'awk \'{system($0)}\' <<\'EOF\'\ngit add -A\nEOF' $'env -S \'sh -s\' cat <<\'EOF\'\ngit add -A\nEOF' \
+         $'GIT_EDITOR=sh git commit -e -F - <<\'EOF\'\ngit add -A\nEOF' \
+         $'git -c core.editor=sh commit -F - <<\'EOF\'\ngit add -A\nEOF' \
+         $'git commit --edit -F - <<\'EOF\'\ngit add -A\nEOF' \
+         $'hash -p /bin/sh cat\ncat <<\'EOF\'\ngit add -A\nEOF' $'functions[tee]=sh\ntee <<\'EOF\'\ngit add -A\nEOF' \
+         $'PATH=/tmp cat <<\'EOF\'\ngit add -A\nEOF' $'read -r l <<\'EOF\'\ngit add -A\nEOF\n$l' \
+         $'f() { sh; }; f <<\'EOF\'\ngit add -A\nEOF' $'sh < <(cat <<\'EOF\'\ngit add -A\nEOF\n)' \
+         $'cat <<$\'E\\x4fF\'\nnote\nEOF\ngit add -A\nE\\x4fF' \
+         $'cat <<\'EOF\'\nnote\\\nEOF\ngit add -A\nEOF' \
+         $'cat <<EOF\n$(true; git add -A )\nEOF' $'cat "${x:-\'}"\'}" <<EOF #\'\ngit add -A\nEOF' \
+         $'cat <<EOF >> f\nx\nEOF\ngit add -A' $'[[ -n x ]] && cat <<\'EOF\'\ngit add -A\nEOF' \
+         $'/bin/cat <<\'EOF\'\ngit add -A\nEOF'; do _blocked "$c"; done
+
+_section "a body is data only in a plain command that nothing else can rebind or reroute"
+for c in $'true;# ; cat <<\'EOF\'\ngit add -A\nEOF' $'true &&# ; cat <<\'EOF\'\ngit add -A\nEOF' \
+         $'cat \\>|sh <<\'EOF\'\ngit add -A\nEOF' $'cat \\>&sh <<\'EOF\'\ngit add -A\nEOF' \
+         $'cat <<\'\'\ncat <<\'EOF\'\n\ngit add -A\nEOF' $'cat ${x:-{a} <<\'EOF\' }\ngit add -A\nEOF' \
+         $'true[;cat <<\'EOF\' ]\ngit add -A\nEOF' $'cat ( ) ( sh )\ncat <<\'EOF\'\ngit add -A\nEOF' \
+         $'commands[cat]=/bin/sh\ncat <<\'EOF\'\ngit add -A\nEOF' $'BASH_CMDS[cat]=/bin/sh\ncat <<\'EOF\'\ngit add -A\nEOF' \
+         $'x=\'$(sh)\'\ncat <<\'EOF\' > "${x@P}"\ngit add -A\nEOF' $'x=\'$(sh)\'\ncat <<\'EOF\' > ${(e)x}\ngit add -A\nEOF' \
+         $'cat <<\'EOF\' > *(e:sh:)\ngit add -A\nEOF' $'mkfifo p; sh <p & cat <<\'EOF\' >p\ngit add -A\nEOF' \
+         $'git commit <<\'EOF\'\ngit add -A\nEOF' $'git notes edit <<\'EOF\'\ngit add -A\nEOF' \
+         $'cat <<\'EOF\' |\nsh\ngit add -A\nEOF'; do _blocked "$c"; done
+for c in $'git notes add -F - <<\'EOF\'\ngit add -A\nEOF' $'cd ~/repo && git commit -F - <<\'EOF\'\ngit add -A is refused\nEOF'; do
+  _allowed "$c"; done
+
+_section "the lexer stays bounded"
+_bounded() {
+  local rc=0
+  python3 -c 'import json, subprocess, sys; r = subprocess.run([sys.executable, sys.argv[1]], input=json.dumps({"tool_input": {"command": sys.argv[2]}}), text=True, capture_output=True, timeout=10); sys.exit(r.returncode)' "$GUARD" "$1" 2>/dev/null || rc=$?
+  if [[ $rc -eq 2 ]]; then printf '  ✓ blocks in time: %s\n' "$2"; passes=$((passes+1)); else printf '  ✗ should block in time (rc=%d): %s\n' "$rc" "$2"; fails=$((fails+1)); fi
+}
+_bounded "$(python3 -c 'print("echo " + "$(" * 400 + "true" + ")" * 400 + "; git add -A")')" "deep nesting"
+_bounded "$(python3 -c 'print("".join("cat <<E%d\nx\nE%d\n" % (i, i) for i in range(2000)) + "git add -A")')" "many heredocs"
+_bounded "$(python3 -c 'print("cat " + "<<A " * 3000 + "\n" + "x\nA\n" * 3000 + "git add -A")')" "many heredocs on one line"
+_bounded "$(python3 -c 'print("git commit -m \"" + "x" * 400000 + "\" -a")')" "a long message"
+_bounded "$(python3 -c 'print("echo " + ">|x" * 20000 + "; git add -A")')" "many redirections"
 
 printf '\n%d passed, %d failed\n' "$passes" "$fails"
 exit "$((fails > 0 ? 1 : 0))"

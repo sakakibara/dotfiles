@@ -301,6 +301,89 @@ guard accept "$young" "a heredoc message that mentions the hooks path" \
   $'git commit -m "$(cat <<\'EOF\'\nFix the thing\n\ngit config core.hooksPath is read, not set\nEOF\n)"'
 guard accept "$young" "a heredoc message that mentions COMMIT_RULES" \
   $'git commit -F - <<\'EOF\'\nFix the thing\n\nCOMMIT_RULES and core.hooksPath are named here\nEOF'
+for c in 'git commit --no-veri -m "Fix the thing"' 'git commit --no-verif -m "Fix the thing"' \
+         "git -c alias.ci='commit --no-verify' ci -m 'Fix the thing'" \
+         "git -calias.ci='commit -n' ci -m 'Fix the thing'" \
+         $'bash <<\'EOF\'\ngit commit --no-verify -m "Fix the thing"\nEOF'; do
+  guard reject "$plain" "a commit that skips its hooks in: $c" "$c" "--no-verify"
+done
+guard reject "$plain" "an alias read from the environment" 'git --config-env=alias.ci=CI ci -m "Fix the thing"' \
+  "environment variable"
+for c in $'V=\'commit --no-verify\' git --config-env alias.zq=V zq -m "Fix the thing"' \
+         'git --config-env=ALIAS.zq=V zq -m "Fix the thing"' \
+         $'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zq GIT_CONFIG_VALUE_0=\'commit --no-verify\' git zq -m "Fix the thing"'; do
+  guard reject "$plain" "an alias read from the environment in: $c" "$c" "environment variable"
+done
+for c in "git -c ALIAS.zq='commit --no-verify' zq -m 'Fix the thing'" \
+         "git -c alias.zq='!git commit --no-verify' zq -m 'Fix the thing'" \
+         "git -c alias.zq='commit --no-verify' zq -m 'Fix the thing'; git -c alias.zq=log status" \
+         $'git commit --no-verify -m "Fix the thing" # it\'s fine' \
+         $'bash<<\'EOF\'\ngit commit --no-verify -m "Fix the thing"\nEOF' \
+         $'cat <<\'EOF\' | bash\ngit commit --no-verify -m "Fix the thing"\nEOF' \
+         $'bash <<\'EOF\'\n# don\'t\ngit commit --no-verify -m "Fix the thing"\nEOF' \
+         $'eval "$(cat <<\'EOF\'\ngit commit --no-verify -m "Fix the thing"\nEOF\n)"' \
+         '(git commit --no-verify -m "Fix the thing")' '/usr/bin/git commit --no-verify -m "Fix the thing"' \
+         'echo $(git commit --no-verify -m "Fix the thing")' 'git merge --no-verify -m "Fix the thing" side' \
+         'git pull --no-veri origin main'; do
+  guard reject "$plain" "a commit that skips its hooks in: $c" "$c" "--no-verify"
+done
+guard reject "$plain" "a commit whose arguments cannot be read" $'git commit -m "Fix the thing" \'unterminated' \
+  "cannot be read"
+guard accept "$plain" "a string that only mentions a commit, in quoting shlex cannot split" \
+  $'echo $\'it\\\'s git commit time\''
+guard reject "$plain" "a label behind a comment with an apostrophe" $'git commit -m "Land phase-2 of the rewrite" # it\'s done'
+for c in $'true;#\'\ngit config core.hooksPath /dev/null #\'' \
+         $'eval "$(cat <<\'EOF\'\ngit config core.hooksPath /dev/null\nEOF\n)"' \
+         ': ${x:+{a} #}; git config core.hooksPath /dev/null'; do
+  guard reject "$plain" "a hook override in: $c" "$c" "how git finds or runs its hooks"
+done
+for c in $': ${x:-$\'\\\'\'} \' } #\'; git commit --no-verify -m "Fix the thing"' \
+         $'echo $$\'\\\' \' #\'; git commit --no-verify -m "Fix the thing"' \
+         '(( 1 " )) #" )); git commit --no-verify -m "Fix the thing"' \
+         $'cat >/dev/null <<"E\\\\F"\nE\\F\ngit commit --no-verify -m "Fix the thing"\nE\\\\F' \
+         $'x=$(cat <<\'EOF\'\n) ; echo \' #\nEOF\n) #\' ; git commit --no-verify -m "Fix the thing"' \
+         $'cat <<\'EOF\' > "$(sh)"\ngit commit --no-verify -m "Fix the thing"\nEOF' \
+         "git -c alias.ci='commit --no-verify' -c alias.zq='!git ci' zq -m 'Fix the thing'" \
+         "git -c alias.zq='!git c\"\"ommit -n' zq -m 'Fix the thing'" \
+         "git -c alias.mm='merge --no-verify' mm side" "git -c alias.mm='merge' mm --no-verify side" \
+         "git config alias.zq 'commit --no-verify' && git zq -m 'Fix the thing'" \
+         "git --git-dir .git commit --no-verify -m 'Fix the thing'" "git --namespace x commit --no-verify -m 'Fix the thing'" \
+         "x=\$(git commit --no-verify -m 'Fix the thing')" "echo \"\$(git commit --no-verify -m 'Fix the thing')\"" \
+         "x=\`git commit --no-verify -m 'Fix the thing'\`" "echo <(git commit --no-verify -m 'Fix the thing')" \
+         "true|(git commit --no-verify -m 'Fix the thing')" "g''it commit --no-verify -m 'Fix the thing'" \
+         $'echo "<<EOF"\ngit commit --no-verify -m "Fix the thing"\nEOF'; do
+  guard reject "$plain" "a commit that skips its hooks in: $c" "$c" "BLOCKED"
+done
+for c in "git --config-env 'alias.zq=V' zq -m 'Fix the thing'" 'git --config-env=al""ias.zq=V zq -m "Fix the thing"' \
+         $'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=al\'\'ias.zq GIT_CONFIG_VALUE_0=\'commit --no-verify\' git zq -m "Fix the thing"' \
+         $'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$\'alias.zq\' GIT_CONFIG_VALUE_0=\'commit --no-verify\' git zq -m "Fix the thing"'; do
+  guard reject "$plain" "an alias read from the environment in: $c" "$c" "environment variable"
+done
+for c in "git -c alias.zq='-c core.hooksPath=/dev/null commit' zq -m 'Fix the thing'" \
+         "git -c alias.zq='!git -c core.hooksPath=/dev/null commit' zq -m 'Fix the thing'" \
+         'x=$(git config core.hooksPath /dev/null)' 'echo "$(git config core.hooksPath /dev/null)"' \
+         $'cat <<\'EOF\' > "$(sh)"\ngit config core.hooksPath /dev/null\nEOF'; do
+  guard reject "$plain" "a hook override in: $c" "$c" "how git finds or runs its hooks"
+done
+guard accept "$young" "a heredoc message beside a substitution" \
+  $'git commit -F - <<\'EOF\'\nFix the thing\n\nHOME=/tmp git commit is refused\nEOF\ncd $(git rev-parse --show-toplevel)'
+guard accept "$plain" "a notes heredoc that names a hook override" \
+  $'git notes add -F - <<\'EOF\'\nHOME=/tmp git commit is refused\nEOF'
+for c in '[[ x == (#i)X ]] ; git config core.hooksPath /tmp/h' '[[ x == @(a|#b) ]] ; git config core.hooksPath /tmp/h' \
+         $'echo "${x:-\'}" #\'}"; git config core.hooksPath /tmp/h' 'x=$(echo a)#b; git config core.hooksPath /tmp/h' \
+         $'bash <<\'EOF\'\ngit config core.hooksPath /dev/null\nEOF' \
+         $'cat <<\'EOF\' | sh\ngit config core.hooksPath /dev/null\nEOF'; do
+  guard reject "$plain" "a hook override in: $c" "$c" "how git finds or runs its hooks"
+done
+guard accept "$plain" "a comment that only names the hooks path" 'echo `date` # never set core.hooksPath'
+for c in 'echo $(date) # git config core.hooksPath is refused' \
+         $'x=$(date)\n# git config core.hooksPath is refused\ngit commit -m "Fix the thing"'; do
+  guard reject "$plain" "a comment that names a hook override, read as code: $c" "$c" "how git finds or runs its hooks"
+done
+guard accept "$plain" "a heredoc into a file that names HOME" \
+  $'cat > notes.md <<\'EOF\'\nexport HOME=/tmp\nEOF\ngit commit -m "Fix the thing"'
+guard accept "$young" "a heredoc message that names a hook override" \
+  $'git commit -F - <<\'EOF\'\nFix the thing\n\nHOME=/tmp git commit is refused\nEOF'
 
 ehome="$work/enforce-home"
 mkdir -p "$ehome/.agents"

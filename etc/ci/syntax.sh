@@ -148,6 +148,20 @@ for reg in src/.claude/settings.json src/.codex/hooks.json; do
   done < <(grep -oE '\$HOME/[.][A-Za-z0-9_./-]+' "$reg" | sed 's|^\$HOME/||' | sort -u)
 done
 
+for f in src/.agents/hooks/*.py; do
+  while IFS= read -r mod; do
+    [[ -f "src/.agents/hooks/$mod.py" ]] && continue
+    (cd / && python3 -I -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)' "$mod") && continue
+    echo "FAIL: $f imports $mod, which is neither a module beside it nor installed" >&2
+    fails=$((fails + 1))
+  done < <(python3 -I -c 'import ast, sys
+for node in ast.walk(ast.parse(open(sys.argv[1]).read())):
+    if isinstance(node, ast.Import):
+        print("\n".join(a.name.split(".")[0] for a in node.names))
+    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        print(node.module.split(".")[0])' "$f" | sort -u)
+done
+
 # A top-level setup script runs on every OS unless it carries its own gate,
 # and mox reads the gate only above the first content line. A `.sh` spawned
 # on Windows fails, a `.ps1` elsewhere, and a package installer must not run

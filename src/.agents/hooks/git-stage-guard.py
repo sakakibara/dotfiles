@@ -5,13 +5,16 @@ A tripwire, not a boundary: it reads the command text the agent is about to
 run and refuses the forms an agent reaches for by habit. It cannot see into
 `sh -c` and `bash -c` payloads, xargs, git aliases, or a command assembled
 from variables or substitutions, so a determined command can still stage
-everything. It is also a Bash hook, so a script written with another tool and
-then executed is invisible to it whatever it contains. The commit-msg hook
+everything. It is also a Bash hook, so a script written with another tool, or
+by a heredoc into a file, and then executed is invisible to it whatever it
+contains. The commit-msg hook
 and review remain the layers that see the result.
 
 Blocked, per command segment (split on ; && & || | and newline; a quoted
-argument of a git or gh command that never runs its arguments is one word). The
-staging verb
+argument of a git or gh command that never runs its arguments is one word; a
+heredoc body that is only data for cat, tee, git commit or gh is no command).
+Each command is also read as the shell reads it, substitutions and heredocs
+fed to a shell included. The staging verb
 is read as either of its two spellings, and a long option is matched by
 prefix because git accepts any unambiguous abbreviation:
   a blanket staging flag, alone or inside a cluster
@@ -39,6 +42,8 @@ import shlex
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shell_lex
 
 SEGMENT = re.compile(r"\s*(?:;|&&|&|\|\||\||\n)\s*")
 BLANKET_PATHSPECS = {".", "./", "..", "../", "*", "./*", ":/", ":/.", ":/*", ":", "**", "*.*",
@@ -613,8 +618,10 @@ def main():
         return 0
     if not cmd or "git" not in cmd:
         return 0
-    masked = mask_messages(cmd)
-    for segment in SEGMENT.split(joined(masked)) + SEGMENT.split(masked.replace("\\\n", " ")):
+    lexed = shell_lex.lex(cmd)
+    masked = mask_messages(shell_lex.without_spans(cmd, shell_lex.data_heredocs(cmd, lexed)))
+    segments = SEGMENT.split(joined(masked)) + SEGMENT.split(masked.replace("\\\n", " "))
+    for segment in segments + shell_lex.command_texts(cmd, lexed):
         reason = check_segment(segment)
         if reason:
             print(f"BLOCKED: {reason}", file=sys.stderr)

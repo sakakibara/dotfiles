@@ -8,8 +8,9 @@ authoritative layer; it sees every commit whatever produced it.
 Message sources understood here: -m (a $(cat <<EOF) heredoc included),
 -F <file>, -F - with a heredoc, and the message a --amend or -C/-c would
 reuse. A piped message cannot be read, so it is
-refused rather than waved through. Commit aliases are derived from the
-repository's own configuration, never assumed.
+refused rather than waved through. A commit inside a heredoc fed to a shell is
+read too. Commit aliases are derived from the repository's own configuration
+and the command's own `-c alias.*`, never assumed.
 Exit 2 -> model rewrites the message."""
 import json
 import os
@@ -21,16 +22,38 @@ import sys
 sys.dont_write_bytecode = True   # the hook dir is read-only inside sandboxes
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import commit_rules
+import shell_lex
 
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 UNVERIFIABLE = "\x00unverifiable\x00"
 
 
-def commit_aliases(cdir=None):
-    """{alias: extra tokens it supplies after `commit`} for every alias that
-    resolves to a commit, read from the repository's own configuration. Chained
-    aliases are followed. A shell alias is recognised but supplies no tokens,
-    since its arguments cannot be placed reliably."""
+NO_VERIFY_TEXT = re.compile(r"--no-v|(?<!\S)-[a-zA-Z]*n[a-zA-Z]*(?!\S)")
+ENV_ALIAS = re.compile(r"(?i)--config-env(?:=|\s+)alias\.|GIT_CONFIG_(?:KEY_\d+\s*=[^\s;&|]*alias|PARAMETERS\s*=.*alias)")
+RAW_NO_VERIFY = re.compile(r"\bgit\b[^\n]*(?<!\S)--no-v")
+NO_VERIFY_VERBS = {"merge", "pull", "am", "rebase"}
+UNREADABLE = "\x00unreadable\x00"
+
+
+def alias_definition(value):
+    key, sep, text = value.partition("=")
+    if sep and key.lower().startswith("alias.") and len(key) > len("alias."):
+        return key[len("alias."):].lower(), text
+    return None
+
+
+def command_aliases(cmd):
+    found = shell_lex.words(cmd) or []
+    out = {}
+    for k, w in enumerate(found):
+        value = found[k + 1] if w == "-c" and k + 1 < len(found) else w[2:] if w.startswith("-c") else ""
+        definition = alias_definition(value)
+        if definition:
+            out[definition[0]] = definition[1]
+    return out
+
+
+def repo_aliases(cdir=None):
     try:
         raw = subprocess.run(
             ["git"] + (["-C", cdir] if cdir else [])
@@ -38,13 +61,39 @@ def commit_aliases(cdir=None):
             capture_output=True, text=True, timeout=10).stdout
     except Exception:
         return {}
-
     defined = {}
     for line in raw.splitlines():
         key, _, value = line.partition(" ")
-        if key.startswith("alias."):
-            defined[key[len("alias."):]] = value.strip()
+        if key.lower().startswith("alias."):
+            defined[key[len("alias."):].lower()] = value.strip()
+    return defined
 
+
+def alias_verb(name, defined, seen=()):
+    value = defined.get(name.lower())
+    if value is None or name.lower() in seen:
+        return None
+    if value.startswith("!"):
+        text = " ".join(shell_lex.words(value[1:]) or [value[1:]])
+        target = re.search(r"\bgit\b(?:\s+-\S+(?:\s+(?!-)\S+)?)*\s+([\w.-]+)", text)
+        verb = target.group(1).lower() if target else ""
+    else:
+        parts = shell_lex.words(value) or []
+        while parts and parts[0].startswith("-"):
+            parts = parts[2:] if parts[0] in GIT_VALUED else parts[1:]
+        verb = parts[0].lower() if parts else ""
+    if verb in NO_VERIFY_VERBS or verb == "commit":
+        return verb
+    return alias_verb(verb, defined, seen + (name.lower(),)) if verb in defined else None
+
+
+def resolve_aliases(defined):
+    """{alias: extra tokens it supplies after `commit`} for every alias in
+    defined that resolves to a commit; the definitions come from the
+    repository's own configuration and the command's `-c alias.*`. Chained
+    aliases are followed. A shell alias is recognised; it supplies
+    `--no-verify` when its text names that, and no other tokens, since its
+    arguments cannot be placed reliably."""
     resolved, changed = {}, True
     while changed:
         changed = False
@@ -52,19 +101,29 @@ def commit_aliases(cdir=None):
             if name in resolved:
                 continue
             if value.startswith("!"):
-                if re.search(r"\bgit\b[^;&|\n]*\bcommit\b", value):
-                    resolved[name], changed = [], True
+                text = " ".join(shell_lex.words(value[1:]) or [value[1:]])
+                target = re.search(r"\bgit\b(?:\s+-\S+(?:\s+(?!-)\S+)?)*\s+([\w.-]+)", text)
+                verb = target.group(1).lower() if target else ""
+                if verb == "commit" or verb in NO_VERIFY_VERBS or verb in resolved:
+                    resolved[name] = resolved.get(verb, []) + (["--no-verify"] if NO_VERIFY_TEXT.search(text) else [])
+                    changed = True
                 continue
             try:
                 parts = shlex.split(value)
             except ValueError:
                 continue
+            while parts and parts[0].startswith("-"):
+                parts = parts[2:] if parts[0] in GIT_VALUED else parts[1:]
             if not parts:
                 continue
-            if parts[0] == "commit":
+            verb = parts[0].lower()
+            if verb == "commit":
                 resolved[name], changed = parts[1:], True
-            elif parts[0] in resolved:
-                resolved[name], changed = resolved[parts[0]] + parts[1:], True
+            elif verb in NO_VERIFY_VERBS:
+                if any(len(w) >= len("--no-v") and "--no-verify".startswith(w) for w in parts[1:]):
+                    resolved[name], changed = ["--no-verify"], True
+            elif verb in resolved:
+                resolved[name], changed = resolved[verb] + parts[1:], True
     return resolved
 
 
@@ -346,12 +405,21 @@ def config_change(rest):
     return rest if len(positional) >= 2 else None
 
 
-def overrides_hooks(cmd, aliases):
+def overrides_hooks(cmd, aliases, alias_values=()):
     bare = without_messages(cmd)
     for text in (joined(bare), bare.replace("\\\n", " ")):
-        kept = (text,) if "$(" in text or "`" in text else ()
-        if any(overrides_in(variant, aliases) for variant in (without_comments(text),) + kept):
+        if any(overrides_in(variant, aliases) for variant in (without_comments(text), text)):
             return True
+    if any(HOOK_KEY.search(value) or HOOK_ENV.search(value) for value in alias_values):
+        return True
+    lexed = shell_lex.lex(cmd)
+    if lexed.ok:
+        evaluated = shell_lex.evaluated(lexed)
+        if any(c.depth > 0 and overrides_in(c.text, aliases) for c in lexed.commands):
+            return True
+        for doc in lexed.heredocs:
+            if doc.body and (evaluated or shell_lex.fed_to_shell(doc, lexed)) and overrides_in(doc.body, aliases):
+                return True
     return False
 
 
@@ -492,7 +560,7 @@ def scan_args(argv, heredocs, cdir):
         w = argv[k]
         if w in STOP:
             break
-        if w in ("--no-verify", "-n"):
+        if w == "-n" or len(w) >= len("--no-v") and "--no-verify".startswith(w):
             no_verify = True
             k += 1
             continue
@@ -532,22 +600,38 @@ def scan_args(argv, heredocs, cdir):
     return ("\n\n".join(messages) if messages else ""), no_verify
 
 
-def commit_messages(cmd, aliases, base=None):
+def runs_git_verb(command, names):
+    found = command.words()
+    if found is None:
+        return True
+    for k, w in enumerate(found):
+        head = w.lstrip("($`")
+        if (head == "git" or head.endswith("/git")) and any(v.lower() in names for v in found[k + 1:]):
+            return True
+    return False
+
+
+def commit_messages(cmd, defined, base=None, depth=0, nested=True):
     """Message, target directory and bypass flag for each commit in the command.
     The target directory follows `git -C <path>` and any `cd <path>` earlier in
     the command, so the message is judged against the repository the commit
     actually lands in, not the session's working directory."""
+    lexed = shell_lex.lex(cmd)
+    aliases = resolve_aliases(defined)
     cmd, substituted = lift_cat_substitutions(cmd)
     cmd, heredocs = split_heredocs(cmd)
     # shlex folds a newline into ordinary whitespace, which would let the scan
     # run from one command straight into the next.
     cmd = cmd.replace("\n", f" {NEWLINE} ")
-    try:
-        words = shlex.split(cmd)
-    except ValueError:
-        return []
-    verbs = {"commit": []}
-    verbs.update(aliases)
+    words = shell_lex.words(cmd)
+    if words is None:
+        words = shell_lex.words(without_comments(cmd.replace(f" {NEWLINE} ", "\n")).replace("\n", f" {NEWLINE} "))
+    if words is None:
+        names = {"commit", *NO_VERIFY_VERBS, *aliases}
+        if lexed.ok and not lexed.ambiguous and not any(runs_git_verb(c, names) for c in lexed.commands):
+            return []
+        pattern = "|".join(re.escape(v) for v in sorted(names))
+        return [(UNREADABLE, base, False)] if re.search(rf"\bgit\b[^;&|\n]*\b({pattern})\b", cmd) else []
 
     for n, body in enumerate(substituted):
         words = [w.replace(substitution_marker(n), body) for w in words]
@@ -559,10 +643,11 @@ def commit_messages(cmd, aliases, base=None):
             cwd = dest if os.path.isabs(dest) else os.path.join(cwd or ".", dest)
             i += 2
             continue
-        if words[i] != "git":
+        head = words[i].lstrip("($`")
+        if head != "git" and not head.endswith("/git"):
             i += 1
             continue
-        j, cdir = i + 1, cwd
+        j, cdir, local = i + 1, cwd, {}
         while j < len(words) and words[j].startswith("-"):
             if words[j] == "-C" and j + 1 < len(words):
                 dest = os.path.expanduser(words[j + 1])
@@ -570,16 +655,40 @@ def commit_messages(cmd, aliases, base=None):
                 j += 2
                 continue
             if words[j] == "-c" and j + 1 < len(words):
+                local.update([alias_definition(words[j + 1])] if alias_definition(words[j + 1]) else [])
                 j += 2
                 continue
-            j += 1
-        if j >= len(words) or words[j] not in verbs:
+            if words[j].startswith("-c") and alias_definition(words[j][2:]):
+                local.update([alias_definition(words[j][2:])])
+            j += 2 if words[j] in GIT_VALUED and j + 1 < len(words) else 1
+        verbs = {"commit": [], **(resolve_aliases({**defined, **local}) if local else aliases)}
+        if j < len(words) and (words[j] in NO_VERIFY_VERBS or alias_verb(words[j], {**defined, **local})
+                               in NO_VERIFY_VERBS):
+            for w in words[j + 1:]:
+                if w in STOP:
+                    break
+                if len(w) >= len("--no-v") and "--no-verify".startswith(w):
+                    out.append(("", cdir, True))
+                    break
+        if j >= len(words) or words[j].lower() not in verbs and words[j] not in verbs:
             i += 1
             continue
-        message, no_verify = scan_args(verbs[words[j]] + words[j + 1:], heredocs, cdir)
+        message, no_verify = scan_args(verbs.get(words[j], verbs.get(words[j].lower(), [])) + words[j + 1:],
+                                       heredocs, cdir)
         if message or no_verify:
             out.append((message, cdir, no_verify))
         i = j + 1
+    if depth < 3 and lexed.ok:
+        evaluated = shell_lex.evaluated(lexed)
+        for doc in lexed.heredocs:
+            if doc.body and (evaluated or shell_lex.fed_to_shell(doc, lexed)):
+                out.extend(commit_messages(doc.body, defined, base, depth + 1))
+        if nested:
+            for c in lexed.commands:
+                out.extend((m, d, True) for m, d, skip in commit_messages(c.text, defined, base, depth + 1, False)
+                           if skip)
+    if nested and (not lexed.ok or lexed.ambiguous) and RAW_NO_VERIFY.search(cmd):
+        out.append(("", base, True))
     return out
 
 
@@ -592,20 +701,42 @@ def main():
         return 0
     if not cmd:
         return 0
-    aliases = commit_aliases(base)
-    verbs = "|".join(re.escape(v) for v in ["commit", *aliases])
-    if re.search(r"\bgit\b", cmd) and overrides_hooks(cmd, aliases):
+    defined = repo_aliases(base)
+    here, written = command_aliases(cmd), {}
+    lexed = shell_lex.lex(cmd)
+    for c in lexed.commands if lexed.ok else ():
+        found = c.words() or []
+        for k, w in enumerate(found):
+            definition = alias_definition(w[2:] if w.startswith("-c") else w)
+            if definition:
+                here[definition[0]] = definition[1]
+            elif w.lower().startswith("alias.") and "config" in found[:k] and k + 1 < len(found):
+                written[w[len("alias."):].lower()] = found[k + 1]
+    defined.update(written)
+    aliases = resolve_aliases({**defined, **here})
+    verbs = "|".join(re.escape(v) for v in ["commit", *NO_VERIFY_VERBS, *aliases])
+    dequoted = " ".join(w for c in (lexed.commands if lexed.ok else ()) for w in (c.words() or []))
+    if ENV_ALIAS.search(cmd) or ENV_ALIAS.search(dequoted):
+        print("BLOCKED: an alias set from an environment variable cannot be checked. "
+              "Commit without it.", file=sys.stderr)
+        return 2
+    if re.search(r"\bgit\b", cmd) and overrides_hooks(cmd, aliases, here.values()):
         print("BLOCKED: this command changes how git finds or runs its hooks, which "
               "would let a commit skip the machine-wide message check. Commit without it.",
               file=sys.stderr)
         return 2
-    if not re.search(rf"\bgit\b[^;&|\n]*\b({verbs})\b", cmd):
+    if not re.search(rf"\bgit\b[^;&|\n]*\b({verbs})\b", cmd) \
+            and not re.search(rf"\bgit\b[^;&|\n]*\b({verbs})\b", dequoted):
         return 0
 
-    for message, cdir, no_verify in commit_messages(cmd, aliases, base):
+    for message, cdir, no_verify in commit_messages(cmd, defined, base):
         if no_verify:
             print("BLOCKED: --no-verify skips the commit-msg hook, which is the "
                   "machine-wide message check. Commit without it.", file=sys.stderr)
+            return 2
+        if message == UNREADABLE:
+            print("BLOCKED: this command's commit arguments cannot be read (an unbalanced quote?), "
+                  "so its message cannot be checked. Rewrite the command.", file=sys.stderr)
             return 2
         if message == UNVERIFIABLE:
             print("BLOCKED: the commit message is piped in, so it cannot be "

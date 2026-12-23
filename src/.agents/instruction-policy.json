@@ -49,6 +49,7 @@
     "src/.agents/hooks/herdr-agent-state.sh",
     "src/.agents/hooks/instruction-audit.py",
     "src/.agents/hooks/instruction-trust-guard.sh",
+    "src/.agents/hooks/shell_lex.py",
     "src/.agents/instruction-policy.json",
     "src/.agents/instructions.md",
     "src/.agents/skills/code-section-markers/SKILL.md",
