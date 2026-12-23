@@ -52,3 +52,7 @@ flycheck_*
 # opencode.jsonc carries only settings that are safe to publish.
 .config/opencode/config.json
 .config/opencode/auth.json
+
+# mox: when not os=darwin
+Library/
+# mox: end

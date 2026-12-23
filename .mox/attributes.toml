@@ -18,3 +18,6 @@ mode = "0600"
 
 [".config/opencode/AGENTS.md"]
 symlink = true
+
+["Library/Application Support/Alfred/Alfred.alfredpreferences/workflows/user.workflow.A8F3855A-740A-48E4-B799-F50CFC861561/icon.png"]
+symlink = true
