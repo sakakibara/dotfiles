@@ -278,7 +278,7 @@ for c in $'git notes add -F - <<\'EOF\'\ngit add -A\nEOF' $'cd ~/repo && git com
 _section "the lexer stays bounded"
 _bounded() {
   local rc=0
-  python3 -c 'import json, subprocess, sys; r = subprocess.run([sys.executable, sys.argv[1]], input=json.dumps({"tool_input": {"command": sys.argv[2]}}), text=True, capture_output=True, timeout=10); sys.exit(r.returncode)' "$GUARD" "$1" 2>/dev/null || rc=$?
+  printf '%s' "$1" | python3 -c 'import json, subprocess, sys; r = subprocess.run([sys.executable, sys.argv[1]], input=json.dumps({"tool_input": {"command": sys.stdin.read()}}), text=True, capture_output=True, timeout=10); sys.exit(r.returncode)' "$GUARD" 2>/dev/null || rc=$?
   if [[ $rc -eq 2 ]]; then printf '  ✓ blocks in time: %s\n' "$2"; passes=$((passes+1)); else printf '  ✗ should block in time (rc=%d): %s\n' "$rc" "$2"; fails=$((fails+1)); fi
 }
 _bounded "$(python3 -c 'print("echo " + "$(" * 400 + "true" + ")" * 400 + "; git add -A")')" "deep nesting"
