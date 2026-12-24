@@ -21,9 +21,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/sh -c 'naming=false; [ \"${HERDR_ENV:-}\" != 1 ] && [ \"$(rex window ls -q 2>/dev/null | wc -l | tr -d \" \")\" = 1 ] && naming=true; rex __internal session-start --agent codex --feature-session-naming=$naming 2>/dev/null || true'",
-            "timeout": 5,
-            "statusMessage": "Loading Rex terminal context"
+            "command": "python3 \"$HOME/.agents/hooks/agent-session-name.py\" start codex",
+            "timeout": 10
           }
         ]
       },
@@ -31,8 +30,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$HOME/.agents/hooks/agent-session-name.py\" start codex",
-            "timeout": 10
+            "command": "/bin/sh -c 'rex __internal session-start --agent codex --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5,
+            "statusMessage": "Loading Rex terminal context"
           }
         ]
       }
