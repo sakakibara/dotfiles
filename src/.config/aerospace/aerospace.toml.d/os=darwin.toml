@@ -129,8 +129,8 @@ cmd-alt-ctrl-shift-9 = 'move-node-to-workspace 9'
 cmd-alt-ctrl-shift-0 = 'move-node-to-workspace 10'
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#exec-and-forget
-alt-ctrl-shift-tab = 'exec-and-forget ~/.config/aerospace/scripts/show-workspace --back'
-cmd-alt-ctrl-shift-tab = 'exec-and-forget ~/.config/aerospace/scripts/swap-screens'
+alt-ctrl-shift-g = 'exec-and-forget ~/.config/aerospace/scripts/show-workspace --back'
+cmd-alt-ctrl-shift-g = 'exec-and-forget ~/.config/aerospace/scripts/swap-screens'
 
 alt-ctrl-shift-backslash = 'exec-and-forget ~/.config/aerospace/scripts/previous-window'
 f17 = 'exec-and-forget ~/.config/aerospace/scripts/previous-window'
@@ -193,8 +193,8 @@ alt-ctrl-shift-t = ['layout tiles horizontal vertical', 'mode main']
 alt-ctrl-shift-a = ['layout accordion horizontal vertical', 'mode main']
 alt-ctrl-shift-minus = ['resize smart -50', 'mode main']
 alt-ctrl-shift-equal = ['resize smart +50', 'mode main']
-alt-ctrl-shift-tab = ['exec-and-forget ~/.config/aerospace/scripts/show-workspace --back', 'mode main']
-cmd-alt-ctrl-shift-tab = ['exec-and-forget ~/.config/aerospace/scripts/swap-screens', 'mode main']
+alt-ctrl-shift-g = ['exec-and-forget ~/.config/aerospace/scripts/show-workspace --back', 'mode main']
+cmd-alt-ctrl-shift-g = ['exec-and-forget ~/.config/aerospace/scripts/swap-screens', 'mode main']
 alt-ctrl-shift-enter = ['fullscreen', 'mode main']
 alt-ctrl-shift-left = ['focus-monitor left', 'mode main']
 alt-ctrl-shift-down = ['focus-monitor down', 'mode main']
